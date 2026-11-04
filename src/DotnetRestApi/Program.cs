@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.HttpLogging;
 using org.company.api.Endpoints;
 using org.company.business;
 using Scalar.AspNetCore;
@@ -10,6 +11,15 @@ public static class Program
     {
         var builder = WebApplication.CreateBuilder(args);
 
+        builder.Logging.AddSimpleConsole(options => options.IncludeScopes = true);
+        builder.Services.AddHttpLogging(options =>
+        {
+            options.LoggingFields = HttpLoggingFields.RequestMethod
+                | HttpLoggingFields.RequestPath
+                | HttpLoggingFields.ResponseStatusCode
+                | HttpLoggingFields.Duration;
+            options.CombineLogs = true;
+        });
         builder.Services.AddOpenApi();
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
@@ -21,6 +31,8 @@ public static class Program
         {
             await app.Services.InitializeDatabaseAsync(app.Lifetime.ApplicationStopping);
         }
+
+        app.UseHttpLogging();
 
         app.MapOpenApi();
         app.MapScalarApiReference(options => options.WithTitle("Products and Categories API"));

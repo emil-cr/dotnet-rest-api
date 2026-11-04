@@ -88,6 +88,25 @@ environments, including Podman containers. Open http://localhost:5000/swagger to
 the endpoints and send requests directly from the documentation page.
 The underlying document remains compatible with Swagger and other OpenAPI tools.
 
+## Logging
+
+Logs are written to the API's console. When running through Aspire, select the
+`api` resource in the dashboard and open its console logs. When running the API
+directly, logs appear in that terminal; for a container, use `podman logs <name>`.
+
+- HTTP requests: method, path, status code, and elapsed duration at Information level.
+- Business services: result counts, product IDs, and missing-product outcomes at
+	Information level; operation starts at Debug level.
+- Data reader: query starts, result counts, and lookup outcomes at Debug level.
+- Request scopes: request identifiers correlate endpoint and service messages.
+
+Log levels are configured in `src/DotnetRestApi/appsettings.json` under
+`Logging:LogLevel`. Business logs default to Information and data-reader logs to
+Debug. Set a category to Warning to reduce output, or Debug for more detail.
+EF Core SQL command logs are suppressed below Warning. Sensitive-data logging
+is not enabled, and request query strings, headers, bodies, response payloads,
+and connection strings are not included in the added logs.
+
 ## Project Structure
 
 The solution contains four projects, with each class, interface, or record in its own file.
