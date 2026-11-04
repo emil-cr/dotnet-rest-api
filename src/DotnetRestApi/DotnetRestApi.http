@@ -1,0 +1,16 @@
+@baseUrl = http://localhost:5000
+
+### Get all products
+GET {{baseUrl}}/api/products
+
+### Get a product by ID
+GET {{baseUrl}}/api/products/1
+
+### Get a missing product
+GET {{baseUrl}}/api/products/999
+
+### Get all categories
+GET {{baseUrl}}/api/categories
+
+### Get the OpenAPI document
+GET {{baseUrl}}/openapi/v1.json

@@ -1,0 +1,23 @@
+@baseUrl = http://localhost:5000
+
+# For Docker, change baseUrl to http://localhost:8080.
+
+### Get all products (200 OK)
+GET {{baseUrl}}/api/products
+Accept: application/json
+
+### Get a product by ID (200 OK)
+GET {{baseUrl}}/api/products/1
+Accept: application/json
+
+### Get a missing product (404 Not Found)
+GET {{baseUrl}}/api/products/999
+Accept: application/json
+
+### Get all categories (200 OK)
+GET {{baseUrl}}/api/categories
+Accept: application/json
+
+### Get the OpenAPI document (200 OK)
+GET {{baseUrl}}/openapi/v1.json
+Accept: application/json
