@@ -31,7 +31,8 @@ curl http://localhost:5000/api/categories
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Products and categories are static sample data held in memory; no database is required.
+Products and categories are static sample data held in memory by the business-logic
+services; no database is required.
 Example requests are also available in [DotnetRestApi.rest](DotnetRestApi.rest),
 included under Solution Items. With the VS Code REST Client extension installed,
 select **Send Request** above a request to execute it. Set `baseUrl` to
@@ -44,12 +45,23 @@ The underlying document remains compatible with Swagger and other OpenAPI tools.
 
 ## Project Structure
 
-Each class or record has its own file under `src/DotnetRestApi`:
+The solution contains two projects, with each class, interface, or record in its own file.
+
+`src/DotnetRestApi` is the HTTP API and references the business-logic project:
 
 - `Program.cs`: application startup in the `org.company.api` namespace.
 - `Models/`: resource records in `org.company.api.Models`.
 - `Endpoints/`: per-resource endpoint mappings in `org.company.api.Endpoints`.
 - `DotnetRestApi.http`: sample requests for all endpoints.
+
+`src/DotnetRestApi.Business` is a framework-independent class library:
+
+- `Models/`: business models in `org.company.business.Models`.
+- `Services/`: service interfaces and implementations in `org.company.business.Services`.
+
+The API resolves `IProductService` and `ICategoryService` through dependency injection,
+gets data from these services, and maps business models to API response models.
+The business-logic project has no dependency on the API or ASP.NET Core.
 
 ## Run With Docker
 

@@ -4,5 +4,6 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/DotnetRestApi/DotnetRestApi.csproj" />
+    <Project Path="src/DotnetRestApi.Business/DotnetRestApi.Business.csproj" />
   </Folder>
 </Solution>

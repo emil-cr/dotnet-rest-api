@@ -3,6 +3,7 @@ WORKDIR /src
 
 COPY DotnetRestApi.slnx ./
 COPY src/DotnetRestApi/DotnetRestApi.csproj src/DotnetRestApi/
+COPY src/DotnetRestApi.Business/DotnetRestApi.Business.csproj src/DotnetRestApi.Business/
 RUN dotnet restore DotnetRestApi.slnx
 
 COPY src/ src/
