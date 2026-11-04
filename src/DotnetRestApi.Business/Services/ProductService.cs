@@ -1,17 +1,19 @@
 using org.company.business.Models;
+using org.company.data.Readers;
 
 namespace org.company.business.Services;
 
-public sealed class ProductService : IProductService
+public sealed class ProductService(ICatalogReader reader) : IProductService
 {
-    private static readonly IReadOnlyList<Product> Products = Array.AsReadOnly<Product>(
-    [
-        new(1, "Notebook", 4.99m),
-        new(2, "Pen", 1.49m),
-        new(3, "Desk Lamp", 24.99m)
-    ]);
+    public async Task<IReadOnlyList<Product>> GetAllAsync(CancellationToken cancellationToken)
+    {
+        var products = await reader.GetProductsAsync(cancellationToken);
+        return products.Select(product => new Product(product.Id, product.Name, product.Price)).ToArray();
+    }
 
-    public IReadOnlyList<Product> GetAll() => Products;
-
-    public Product? GetById(int id) => Products.FirstOrDefault(product => product.Id == id);
+    public async Task<Product?> GetByIdAsync(int id, CancellationToken cancellationToken)
+    {
+        var product = await reader.GetProductByIdAsync(id, cancellationToken);
+        return product is null ? null : new Product(product.Id, product.Name, product.Price);
+    }
 }

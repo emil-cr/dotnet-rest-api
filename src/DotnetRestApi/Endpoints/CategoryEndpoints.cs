@@ -9,8 +9,8 @@ public static class CategoryEndpoints
     {
         var endpoints = app.MapGroup("/api/categories").WithTags("Categories");
 
-        endpoints.MapGet("/", (ICategoryService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(service.GetAll()
+        endpoints.MapGet("/", async (ICategoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok((await service.GetAllAsync(cancellationToken))
                 .Select(category => new Category(category.Id, category.Name))
                 .ToArray()))
             .WithName("GetCategories")

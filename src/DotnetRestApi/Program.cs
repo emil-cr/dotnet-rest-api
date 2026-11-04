@@ -1,5 +1,5 @@
 using org.company.api.Endpoints;
-using org.company.business.Services;
+using org.company.business;
 using Scalar.AspNetCore;
 
 namespace org.company.api;
@@ -11,8 +11,9 @@ public static class Program
         var builder = WebApplication.CreateBuilder(args);
 
         builder.Services.AddOpenApi();
-        builder.Services.AddSingleton<IProductService, ProductService>();
-        builder.Services.AddSingleton<ICategoryService, CategoryService>();
+        builder.Services.AddBusinessServices(
+            builder.Configuration.GetConnectionString("Postgres")
+                ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured."));
 
         var app = builder.Build();
 

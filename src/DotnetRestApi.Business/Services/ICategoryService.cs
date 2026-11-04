@@ -4,5 +4,5 @@ namespace org.company.business.Services;
 
 public interface ICategoryService
 {
-    IReadOnlyList<Category> GetAll();
+    Task<IReadOnlyList<Category>> GetAllAsync(CancellationToken cancellationToken);
 }

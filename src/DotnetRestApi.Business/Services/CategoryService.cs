@@ -1,14 +1,13 @@
 using org.company.business.Models;
+using org.company.data.Readers;
 
 namespace org.company.business.Services;
 
-public sealed class CategoryService : ICategoryService
+public sealed class CategoryService(ICatalogReader reader) : ICategoryService
 {
-    private static readonly IReadOnlyList<Category> Categories = Array.AsReadOnly<Category>(
-    [
-        new(1, "Stationery"),
-        new(2, "Lighting")
-    ]);
-
-    public IReadOnlyList<Category> GetAll() => Categories;
+    public async Task<IReadOnlyList<Category>> GetAllAsync(CancellationToken cancellationToken)
+    {
+        var categories = await reader.GetCategoriesAsync(cancellationToken);
+        return categories.Select(category => new Category(category.Id, category.Name)).ToArray();
+    }
 }

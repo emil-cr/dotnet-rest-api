@@ -11,13 +11,13 @@ public static class ProductEndpoints
     {
         var endpoints = app.MapGroup("/api/products").WithTags("Products");
 
-        endpoints.MapGet("/", (IProductService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(service.GetAll().Select(ToResponse).ToArray()))
+        endpoints.MapGet("/", async (IProductService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
             .WithName("GetProducts")
             .WithSummary("Get all products.");
 
-        endpoints.MapGet("/{id:int}", Results<Ok<Product>, NotFound> (int id, IProductService service, CancellationToken cancellationToken) =>
-            service.GetById(id) is { } product
+        endpoints.MapGet("/{id:int}", async Task<Results<Ok<Product>, NotFound>> (int id, IProductService service, CancellationToken cancellationToken) =>
+            await service.GetByIdAsync(id, cancellationToken) is { } product
                 ? TypedResults.Ok(ToResponse(product))
                 : TypedResults.NotFound())
             .WithName("GetProductById")
