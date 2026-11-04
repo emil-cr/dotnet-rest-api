@@ -3,6 +3,7 @@
     <File Path="DotnetRestApi.rest" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/DotnetRestApi.AppHost/DotnetRestApi.AppHost.csproj" />
     <Project Path="src/DotnetRestApi/DotnetRestApi.csproj" />
     <Project Path="src/DotnetRestApi.Business/DotnetRestApi.Business.csproj" />
     <Project Path="src/DotnetRestApi.Data/DotnetRestApi.Data.csproj" />

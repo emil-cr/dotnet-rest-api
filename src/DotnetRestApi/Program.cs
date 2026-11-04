@@ -6,7 +6,7 @@ namespace org.company.api;
 
 public static class Program
 {
-    public static void Main(string[] args)
+    public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
 
@@ -17,6 +17,11 @@ public static class Program
 
         var app = builder.Build();
 
+        if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:ApplyMigrations"))
+        {
+            await app.Services.InitializeDatabaseAsync(app.Lifetime.ApplicationStopping);
+        }
+
         app.MapOpenApi();
         app.MapScalarApiReference(options => options.WithTitle("Products and Categories API"));
         app.MapGet("/swagger", () => TypedResults.Redirect("/scalar/v1"))
@@ -24,6 +29,6 @@ public static class Program
         app.MapProducts();
         app.MapCategories();
 
-        app.Run();
+        await app.RunAsync();
     }
 }
