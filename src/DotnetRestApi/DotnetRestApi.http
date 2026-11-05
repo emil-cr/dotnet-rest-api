@@ -14,3 +14,6 @@ GET {{baseUrl}}/api/categories
 
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json
+
+### Get all cat breeds (requires TheCatApi__ApiKey on the server)
+GET {{baseUrl}}/api/cat-breeds

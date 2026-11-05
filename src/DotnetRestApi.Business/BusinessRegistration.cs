@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using org.company.business.Services;
 using org.company.data;
+using org.company.external;
 
 namespace org.company.business;
 
@@ -21,5 +23,13 @@ public static class BusinessRegistration
         await using var scope = services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
         await context.Database.MigrateAsync(cancellationToken);
+    }
+
+    public static IServiceCollection AddCatBreedServices(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddExternalApiClients(configuration);
+        services.AddScoped<ICatBreedService, CatBreedService>();
+
+        return services;
     }
 }

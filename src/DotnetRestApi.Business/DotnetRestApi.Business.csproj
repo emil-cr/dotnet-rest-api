@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../DotnetRestApi.Data/DotnetRestApi.Data.csproj" />
+    <ProjectReference Include="../DotnetRestApi.External/DotnetRestApi.External.csproj" />
   </ItemGroup>
 </Project>

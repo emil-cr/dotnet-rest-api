@@ -21,3 +21,7 @@ Accept: application/json
 ### Get the OpenAPI document (200 OK)
 GET {{baseUrl}}/openapi/v1.json
 Accept: application/json
+
+### Get all cat breeds (requires TheCatApi__ApiKey on the server)
+GET {{baseUrl}}/api/cat-breeds
+Accept: application/json

@@ -65,6 +65,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | GET | `/api/products` | All products |
 | GET | `/api/products/1` | Product with ID 1, or HTTP 404 if not found |
 | GET | `/api/categories` | All categories |
+| GET | `/api/cat-breeds` | All breeds from The Cat API; requires a server-side API key |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
@@ -73,6 +74,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 curl http://localhost:5000/api/products
 curl http://localhost:5000/api/products/1
 curl http://localhost:5000/api/categories
+curl http://localhost:5000/api/cat-breeds
 curl http://localhost:5000/openapi/v1.json
 ```
 
@@ -87,6 +89,51 @@ The OpenAPI JSON endpoint and interactive Scalar UI are available in all
 environments, including Podman containers. Open http://localhost:5000/swagger to browse
 the endpoints and send requests directly from the documentation page.
 The underlying document remains compatible with Swagger and other OpenAPI tools.
+
+## The Cat API
+
+The external client project calls `https://api.thecatapi.com/v1/breeds` and sends
+the API key in the `x-api-key` header. It reads pages of breeds, removes duplicate
+IDs, and preserves additional upstream breed fields. The key is never accepted
+from an incoming request or added to the outbound URL.
+
+The versioned base URL is configured in `src/DotnetRestApi/appsettings.json` as
+`TheCatApi:BaseUrl`, defaulting to `https://api.thecatapi.com/v1/`. The client appends
+`breeds` and pagination parameters. To override it, set `TheCatApi__BaseUrl` before
+starting the AppHost or API. Only trusted absolute HTTPS URLs without credentials,
+query parameters, or fragments are accepted. The tracked `ApiKey` value remains
+empty; use user secrets or environment configuration to override it.
+
+`GET /api/cat-breeds` calls `ICatBreedService` in the business project, which calls
+`ITheCatApiClient` in the external project. External responses are mapped into
+business models and then API response models; the HTTP response fields remain
+unchanged.
+
+For local Aspire development, store your key in AppHost user secrets:
+
+```powershell
+dotnet user-secrets set "TheCatApi:ApiKey" "YOUR_API_KEY" --project src/DotnetRestApi.AppHost
+dotnet run --project src/DotnetRestApi.AppHost
+```
+
+Replace `YOUR_API_KEY` locally with your key from The Cat API. Aspire forwards it
+to the API as a secret parameter. Alternatively, set `TheCatApi__ApiKey` in the
+environment before starting the AppHost or API. In production, supply it through
+your hosting platform's secret manager. Do not put a real key in source control
+or request example files.
+
+Call http://localhost:5000/api/cat-breeds or use the REST examples. The outbound
+HTTP timeout is 30 seconds per page, and caller cancellation is forwarded.
+Without a configured key this endpoint returns HTTP 503, while existing endpoints
+still work. Upstream HTTP/network or invalid JSON responses return HTTP 502;
+upstream timeouts return HTTP 504. Errors use Problem Details without upstream
+response bodies or credentials. API-key headers are redacted from HTTP-client logs.
+
+Run the client, business-service, and endpoint tests without a real key or network access:
+
+```powershell
+dotnet test tests/DotnetRestApi.External.Tests/DotnetRestApi.External.Tests.csproj
+```
 
 ## Logging
 
@@ -109,7 +156,8 @@ and connection strings are not included in the added logs.
 
 ## Project Structure
 
-The solution contains four projects, with each class, interface, or record in its own file.
+The solution contains five application projects and an external-client test project,
+with each class, interface, or record in its own file.
 
 `src/DotnetRestApi.AppHost` orchestrates local development in `org.company.apphost`:
 
@@ -123,7 +171,7 @@ The solution contains four projects, with each class, interface, or record in it
 - `Endpoints/`: per-resource endpoint mappings in `org.company.api.Endpoints`.
 - `DotnetRestApi.http`: sample requests for all endpoints.
 
-`src/DotnetRestApi.Business` contains business services and references the data project:
+`src/DotnetRestApi.Business` contains business services and references the data and external projects:
 
 - `Models/`: business models in `org.company.business.Models`.
 - `Services/`: service interfaces and implementations in `org.company.business.Services`.
@@ -138,6 +186,19 @@ The solution contains four projects, with each class, interface, or record in it
 Dependencies flow from API to Business to Data. Scoped business services use
 `ICatalogReader` to read PostgreSQL data and map it into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
+Cat breed requests instead flow from API to Business to External, with cancellation
+forwarded to the outbound HTTP request.
+
+`src/DotnetRestApi.External` contains external HTTP clients in `org.company.external`:
+
+- `ExternalRegistration.cs`: typed HttpClient registration and API-key configuration.
+- `TheCatApi/`: the breeds client, interface, options, and response model.
+
+The business project references this project; API endpoints use business service
+interfaces rather than external clients. Cat breed calls do not depend on PostgreSQL.
+`tests/DotnetRestApi.External.Tests` covers authentication headers, pagination,
+business model mapping, endpoint responses, upstream failures, missing keys, and
+cancellation.
 
 ## PostgreSQL Setup
 
@@ -213,6 +274,9 @@ podman run --rm -p 8080:8080 --network dotnet-rest-api --env ConnectionStrings__
 The existing Dockerfile is compatible with Podman. Inside the network, the API
 uses the database container name, not `localhost`. Host-side EF commands still
 use `Host=localhost`. Use credentials that match your database.
+
+To enable cat breed calls in the API container, set `TheCatApi__ApiKey` in the
+host environment and add `--env TheCatApi__ApiKey` to the `podman run` command.
 
 The API is available at http://localhost:8080/api/products and the OpenAPI
 document at http://localhost:8080/openapi/v1.json.

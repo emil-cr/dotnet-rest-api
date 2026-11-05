@@ -7,5 +7,9 @@
     <Project Path="src/DotnetRestApi/DotnetRestApi.csproj" />
     <Project Path="src/DotnetRestApi.Business/DotnetRestApi.Business.csproj" />
     <Project Path="src/DotnetRestApi.Data/DotnetRestApi.Data.csproj" />
+    <Project Path="src/DotnetRestApi.External/DotnetRestApi.External.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DotnetRestApi.External.Tests/DotnetRestApi.External.Tests.csproj" />
   </Folder>
 </Solution>

@@ -21,6 +21,7 @@ public static class Program
             options.CombineLogs = true;
         });
         builder.Services.AddOpenApi();
+        builder.Services.AddCatBreedServices(builder.Configuration);
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
                 ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured."));
@@ -40,6 +41,7 @@ public static class Program
             .ExcludeFromDescription();
         app.MapProducts();
         app.MapCategories();
+        app.MapCatBreeds();
 
         await app.RunAsync();
     }
