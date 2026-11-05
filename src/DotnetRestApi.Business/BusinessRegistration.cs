@@ -25,9 +25,10 @@ public static class BusinessRegistration
         await context.Database.MigrateAsync(cancellationToken);
     }
 
-    public static IServiceCollection AddCatBreedServices(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddCatBreedServices(
+        this IServiceCollection services, IConfiguration configuration, bool allowLocalHttp = false)
     {
-        services.AddExternalApiClients(configuration);
+        services.AddExternalApiClients(configuration, allowLocalHttp);
         services.AddScoped<ICatBreedService, CatBreedService>();
 
         return services;

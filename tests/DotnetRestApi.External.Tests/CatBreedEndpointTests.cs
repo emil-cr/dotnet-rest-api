@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using org.company.api.Endpoints;
 using org.company.business;
 using org.company.external.TheCatApi;
@@ -84,12 +85,31 @@ public sealed class CatBreedEndpointTests
         Assert.Equal("Cat breeds service is not configured.", document.RootElement.GetProperty("title").GetString());
     }
 
-    private static WebApplication CreateApplication(ITheCatApiClient? client = null)
+    [Fact]
+    public async Task ProductionRejectsHttpEvenWithMockConfiguration()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TheCatApi:BaseUrl"] = "http://localhost:9091/v1/",
+            ["TheCatApi:ApiKey"] = TheCatApiOptions.MockApiKey,
+            ["TheCatApi:UseWireMock"] = "true"
+        }).Build();
+        await using var app = CreateApplication(configuration: configuration);
+        await app.StartAsync();
+        using var httpClient = app.GetTestClient();
+
+        using var response = await httpClient.GetAsync("/api/cat-breeds");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    private static WebApplication CreateApplication(ITheCatApiClient? client = null, IConfiguration? configuration = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
-        builder.Services.AddCatBreedServices(new ConfigurationBuilder().Build());
+        builder.Services.AddCatBreedServices(configuration ?? new ConfigurationBuilder().Build(),
+            allowLocalHttp: builder.Environment.IsDevelopment());
         if (client is not null)
         {
             builder.Services.AddSingleton(client);

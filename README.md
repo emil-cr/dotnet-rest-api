@@ -2,7 +2,8 @@
 
 A .NET 10 REST API with Products and Categories, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
-database together using Podman. The API also supports a non-root container image.
+database together using Podman. Local cat breed calls use WireMock.Net by default.
+The API also supports a non-root container image.
 
 ## Run Locally
 
@@ -38,6 +39,8 @@ The AppHost automatically:
 3. Waits for PostgreSQL readiness before starting the API.
 4. Applies EF Core migrations and seeds the example data in Development.
 5. Exposes the API on port 5000 and the Aspire dashboard on port 15888.
+6. Starts WireMock.Net on port 9091 and directs cat breed calls to local fixtures
+	using a dummy API key, without calling The Cat API.
 
 The first launch downloads Aspire packages and the PostgreSQL image and may take
 longer. The AppHost explicitly selects Podman; no Docker CLI alias is needed.
@@ -49,6 +52,8 @@ and run it instead of launching the API project directly.
 - Interactive documentation: http://localhost:5000/swagger
 - Products: http://localhost:5000/api/products
 - Categories: http://localhost:5000/api/categories
+- Cat breed fixtures: http://localhost:5000/api/cat-breeds
+- WireMock mappings: http://localhost:9091/__admin/mappings
 - OpenAPI document: http://localhost:5000/openapi/v1.json
 - Aspire dashboard: http://localhost:15888 (use the authenticated login link
 	printed by the AppHost if prompted).
@@ -57,6 +62,7 @@ Stop the AppHost with `Ctrl+C` to stop the managed processes and database contai
 Run the same AppHost command next time; the database volume retains data.
 The HTTP-only dashboard is bound to localhost for local development; do not
 expose it publicly. Stop any separately running API on port 5000 before launching.
+WireMock's admin endpoint is also local development tooling; do not expose it publicly.
 
 ## Endpoints
 
@@ -65,7 +71,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | GET | `/api/products` | All products |
 | GET | `/api/products/1` | Product with ID 1, or HTTP 404 if not found |
 | GET | `/api/categories` | All categories |
-| GET | `/api/cat-breeds` | All breeds from The Cat API; requires a server-side API key |
+| GET | `/api/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
@@ -90,6 +96,45 @@ environments, including Podman containers. Open http://localhost:5000/swagger to
 the endpoints and send requests directly from the documentation page.
 The underlying document remains compatible with Swagger and other OpenAPI tools.
 
+## Local WireMock
+
+In Development, the AppHost uses WireMock.Net by default. The normal command is
+unchanged and no real Cat API key is required:
+
+```powershell
+dotnet run --project src/DotnetRestApi.AppHost
+```
+
+`GET /api/cat-breeds` still goes through the business service and external HTTP
+client. Aspire injects `http://localhost:9091/v1/` and the dummy key
+`wiremock-dev-key`, overriding any real key in API configuration. The mock has no
+proxy or recording configuration and cannot fall back to the live provider.
+
+Mappings are checked in under `src/DotnetRestApi.AppHost/WireMock`. The default
+fixture contains Abyssinian, Bengal, and Siamese. WireMock's request journal at
+http://localhost:9091/__admin/requests shows the local outbound requests.
+Restart the AppHost after editing a fixture file.
+
+To choose an error fixture, stop the AppHost, set a scenario, then restart:
+
+```powershell
+$env:TheCatApi__MockScenario = 'server-error'
+dotnet run --project src/DotnetRestApi.AppHost
+```
+
+| Scenario | WireMock response | API result |
+| --- | --- | --- |
+| `success` (default) | Three breeds, HTTP 200 | HTTP 200 |
+| `unauthorized` | HTTP 401 | HTTP 502 Problem Details |
+| `server-error` | HTTP 500 | HTTP 502 Problem Details |
+| `timeout` | Response delayed 35 seconds | HTTP 504 after the 30-second client timeout |
+
+Set `TheCatApi__MockScenario` back to `success` for normal fixture responses.
+The mock is started only by the development AppHost, not when running the API
+project directly or deploying the API container. Production always requires
+HTTPS. Development HTTP is allowed only for loopback URLs with the dummy key;
+real keys cannot be sent to an HTTP mock URL.
+
 ## The Cat API
 
 The external client project calls `https://api.thecatapi.com/v1/breeds` and sends
@@ -100,19 +145,22 @@ from an incoming request or added to the outbound URL.
 The versioned base URL is configured in `src/DotnetRestApi/appsettings.json` as
 `TheCatApi:BaseUrl`, defaulting to `https://api.thecatapi.com/v1/`. The client appends
 `breeds` and pagination parameters. To override it, set `TheCatApi__BaseUrl` before
-starting the AppHost or API. Only trusted absolute HTTPS URLs without credentials,
-query parameters, or fragments are accepted. The tracked `ApiKey` value remains
-empty; use user secrets or environment configuration to override it.
+starting the API or the AppHost in real-API mode. Only trusted absolute HTTPS URLs
+without credentials, query parameters, or fragments are accepted outside the
+development loopback mock exception. Keep real keys out of tracked settings;
+use user secrets or environment configuration instead.
 
 `GET /api/cat-breeds` calls `ICatBreedService` in the business project, which calls
 `ITheCatApiClient` in the external project. External responses are mapped into
 business models and then API response models; the HTTP response fields remain
 unchanged.
 
-For local Aspire development, store your key in AppHost user secrets:
+To opt out of WireMock locally, stop the AppHost, disable the mock, and configure
+your real key in AppHost user secrets:
 
 ```powershell
 dotnet user-secrets set "TheCatApi:ApiKey" "YOUR_API_KEY" --project src/DotnetRestApi.AppHost
+$env:TheCatApi__UseWireMock = 'false'
 dotnet run --project src/DotnetRestApi.AppHost
 ```
 
@@ -121,6 +169,9 @@ to the API as a secret parameter. Alternatively, set `TheCatApi__ApiKey` in the
 environment before starting the AppHost or API. In production, supply it through
 your hosting platform's secret manager. Do not put a real key in source control
 or request example files.
+
+To return to mocked calls, set `TheCatApi__UseWireMock` to `true` and restart.
+Production never creates the WireMock resource, even when this setting is true.
 
 Call http://localhost:5000/api/cat-breeds or use the REST examples. The outbound
 HTTP timeout is 30 seconds per page, and caller cancellation is forwarded.
@@ -163,6 +214,7 @@ with each class, interface, or record in its own file.
 
 - `Program.cs`: Podman PostgreSQL, readiness dependencies, and API configuration.
 - `Properties/launchSettings.json`: local dashboard and Podman launch profile.
+- `WireMock/`: local success and error scenario mappings for cat breed calls.
 
 `src/DotnetRestApi` is the HTTP API and references the business-logic project:
 

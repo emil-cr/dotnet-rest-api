@@ -1,0 +1,14 @@
+{
+  "Guid": "d3709f5a-e5e4-460f-8651-ac665a2117d8",
+  "Request": {
+    "Path": { "Matchers": [{ "Name": "ExactMatcher", "Pattern": "/v1/breeds" }] },
+    "Methods": ["GET"],
+    "Headers": [{ "Name": "x-api-key", "Matchers": [{ "Name": "ExactMatcher", "Pattern": "wiremock-dev-key" }] }]
+  },
+  "Response": {
+    "StatusCode": 200,
+    "Delay": 35000,
+    "Headers": { "Content-Type": "application/json" },
+    "BodyAsJson": []
+  }
+}

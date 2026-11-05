@@ -165,17 +165,49 @@ public sealed class TheCatApiClientTests
             provider.GetRequiredService<ITheCatApiClient>().GetAllBreedsAsync(CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, "http://localhost:9091/v1/", "wiremock-dev-key", false)]
+    [InlineData(true, "http://localhost:9091/v1/", "wiremock-dev-key", true)]
+    [InlineData(true, "http://127.0.0.1:9091/v1/", "wiremock-dev-key", true)]
+    [InlineData(true, "http://[::1]:9091/v1/", "wiremock-dev-key", true)]
+    [InlineData(true, "http://mock.example.test/v1/", "wiremock-dev-key", false)]
+    [InlineData(true, "http://localhost:9091/v1/", "test-api-key", false)]
+    public async Task HttpMockRequiresDevelopmentLoopbackAndDummyKey(
+        bool allowLocalHttp, string baseUrl, string apiKey, bool allowed)
+    {
+        var requests = 0;
+        using var provider = CreateConfiguredProvider(baseUrl, (request, cancellationToken) =>
+        {
+            requests++;
+            Assert.Equal(TheCatApiOptions.MockApiKey, Assert.Single(request.Headers.GetValues("x-api-key")));
+            return Task.FromResult(JsonResponse("[]"));
+        }, allowLocalHttp, apiKey);
+        var client = provider.GetRequiredService<ITheCatApiClient>();
+
+        if (allowed)
+        {
+            Assert.Empty(await client.GetAllBreedsAsync(CancellationToken.None));
+            Assert.Equal(1, requests);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<OptionsValidationException>(() => client.GetAllBreedsAsync(CancellationToken.None));
+            Assert.Equal(0, requests);
+        }
+    }
+
     private static ServiceProvider CreateConfiguredProvider(
-        string baseUrl, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+        string baseUrl, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler,
+        bool allowLocalHttp = false, string apiKey = "test-api-key")
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TheCatApi:BaseUrl"] = baseUrl,
-            ["TheCatApi:ApiKey"] = "test-api-key"
+            ["TheCatApi:ApiKey"] = apiKey
         }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddExternalApiClients(configuration);
+        services.AddExternalApiClients(configuration, allowLocalHttp);
         services.AddHttpClient<ITheCatApiClient, TheCatApiClient>()
             .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler(handler));
         return services.BuildServiceProvider();

@@ -21,7 +21,7 @@ public static class Program
             options.CombineLogs = true;
         });
         builder.Services.AddOpenApi();
-        builder.Services.AddCatBreedServices(builder.Configuration);
+        builder.Services.AddCatBreedServices(builder.Configuration, allowLocalHttp: builder.Environment.IsDevelopment());
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
                 ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured."));

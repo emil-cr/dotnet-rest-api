@@ -22,6 +22,6 @@ Accept: application/json
 GET {{baseUrl}}/openapi/v1.json
 Accept: application/json
 
-### Get all cat breeds (requires TheCatApi__ApiKey on the server)
+### Get cat breeds (local Aspire uses WireMock fixtures by default)
 GET {{baseUrl}}/api/cat-breeds
 Accept: application/json
