@@ -53,10 +53,19 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
 
     public async Task<bool> DeleteProjectAsync(int id, CancellationToken cancellationToken)
     {
-        var deleted = await context.Projects.Where(project => project.Id == id)
-            .ExecuteDeleteAsync(cancellationToken);
-        logger.LogDebug("PostgreSQL project delete for {ProjectId} removed {RowCount} rows", id, deleted);
-        return deleted > 0;
+        try
+        {
+            var deleted = await context.Projects.Where(project => project.Id == id)
+                .ExecuteDeleteAsync(cancellationToken);
+            logger.LogDebug("PostgreSQL project delete for {ProjectId} removed {RowCount} rows", id, deleted);
+            return deleted > 0;
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
+            && exception.ConstraintName == CatalogDbContext.SprintProjectForeignKey)
+        {
+            throw new ProjectHasSprintsException(exception);
+        }
     }
 
     private async Task SaveProjectChangesAsync(CancellationToken cancellationToken)

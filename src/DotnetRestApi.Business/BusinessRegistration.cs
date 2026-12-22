@@ -15,6 +15,7 @@ public static class BusinessRegistration
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<IProjectService, ProjectService>();
+        services.AddScoped<ISprintService, SprintService>();
 
         return services;
     }

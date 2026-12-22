@@ -14,6 +14,7 @@ public static class DataRegistration
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<ICategoryRepository, CategoryRepository>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
+        services.AddScoped<ISprintRepository, SprintRepository>();
 
         return services;
     }

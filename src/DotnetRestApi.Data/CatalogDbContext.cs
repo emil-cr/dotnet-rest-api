@@ -7,10 +7,13 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
 {
     public const string ProductNameUniqueIndex = "IX_Products_NormalizedName";
     public const string ProjectNameUniqueIndex = "IX_Projects_NormalizedName";
+    public const string SprintNameUniqueIndex = "IX_Sprints_ProjectId_NormalizedName";
+    public const string SprintProjectForeignKey = "FK_Sprints_Projects_ProjectId";
 
     public DbSet<ProductEntity> Products => Set<ProductEntity>();
     public DbSet<CategoryEntity> Categories => Set<CategoryEntity>();
     public DbSet<ProjectEntity> Projects => Set<ProjectEntity>();
+    public DbSet<SprintEntity> Sprints => Set<SprintEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -46,5 +49,23 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         projects.Property<string>("NormalizedName")
             .HasComputedColumnSql("lower(\"Name\")", stored: true);
         projects.HasIndex("NormalizedName").IsUnique().HasDatabaseName(ProjectNameUniqueIndex);
+
+        var sprints = modelBuilder.Entity<SprintEntity>();
+        sprints.ToTable("Sprints", table =>
+        {
+            table.HasCheckConstraint("CK_Sprints_State", "\"State\" IN ('New', 'Active', 'Closed')");
+            table.HasCheckConstraint("CK_Sprints_Dates", "\"EndDate\" >= \"StartDate\"");
+        });
+        sprints.HasKey(sprint => sprint.Id);
+        sprints.Property(sprint => sprint.Name).HasMaxLength(200).IsRequired();
+        sprints.Property(sprint => sprint.State).HasMaxLength(6).IsRequired();
+        sprints.Property<string>("NormalizedName")
+            .HasComputedColumnSql("lower(\"Name\")", stored: true);
+        sprints.HasIndex(nameof(SprintEntity.ProjectId), "NormalizedName")
+            .IsUnique().HasDatabaseName(SprintNameUniqueIndex);
+        sprints.HasOne<ProjectEntity>().WithMany()
+            .HasForeignKey(sprint => sprint.ProjectId)
+            .HasConstraintName(SprintProjectForeignKey)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

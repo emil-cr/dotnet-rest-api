@@ -54,7 +54,8 @@ public static class ProjectEndpoints
         })
             .WithName("DeleteProjectV1")
             .WithSummary("Delete a project.")
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 
     private static Project ToResponse(BusinessProject project) =>
