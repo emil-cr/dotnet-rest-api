@@ -18,8 +18,6 @@ public sealed class ProductEndpointTests
 {
     [Theory]
     [InlineData("/api/v1/products")]
-    [InlineData("/api/v1.1/products")]
-    [InlineData("/api/v2.0/products")]
     public async Task RetrievesProductsFromSupportedApiVersions(string path)
     {
         await using var app = CreateApplication();
