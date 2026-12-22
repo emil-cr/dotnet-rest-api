@@ -130,11 +130,6 @@ Accept: application/json
 GET {{baseUrl}}/openapi/v1.json
 Accept: application/json
 
-### Get cat breeds (local Aspire uses WireMock fixtures by default)
-GET {{baseUrl}}/api/v1/cat-breeds
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
 ### Get health
 GET {{baseUrl}}/health
 Accept: application/json

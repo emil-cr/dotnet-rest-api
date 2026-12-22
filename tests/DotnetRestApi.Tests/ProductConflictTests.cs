@@ -18,7 +18,7 @@ using org.company.data.Exceptions;
 using org.company.data.Repositories;
 using Xunit;
 
-namespace org.company.external.Tests;
+namespace org.company.tests;
 
 public sealed class ProductConflictTests
 {

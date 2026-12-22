@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>org.company.external.Tests</RootNamespace>
+    <RootNamespace>org.company.tests</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -16,7 +16,6 @@
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/DotnetRestApi.External/DotnetRestApi.External.csproj" />
     <ProjectReference Include="../../src/DotnetRestApi.Business/DotnetRestApi.Business.csproj" />
     <ProjectReference Include="../../src/DotnetRestApi/DotnetRestApi.csproj" />
   </ItemGroup>

@@ -25,7 +25,7 @@ jobs:
         run: dotnet build DotnetRestApi.slnx --configuration Release
 
       - name: Run tests
-        run: dotnet test tests/DotnetRestApi.External.Tests/DotnetRestApi.External.Tests.csproj --configuration Release --no-build
+        run: dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj --configuration Release --no-build
 
       - name: Build Docker image
         run: docker build --file Dockerfile --tag dotnet-rest-api:${{ github.sha }} .

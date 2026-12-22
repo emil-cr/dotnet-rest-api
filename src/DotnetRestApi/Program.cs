@@ -122,7 +122,6 @@ public static class Program
                 return Task.CompletedTask;
             });
         });
-        builder.Services.AddCatBreedServices(builder.Configuration, allowLocalHttp: builder.Environment.IsDevelopment());
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
                 ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured."));
@@ -152,7 +151,6 @@ public static class Program
         apiV1.MapProducts();
         apiV1.MapProjects();
         apiV1.MapSprints();
-        apiV1.MapCatBreeds();
 
         var apiV2 = app.MapGroup("/api/v2")
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));

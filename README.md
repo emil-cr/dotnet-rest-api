@@ -2,7 +2,7 @@
 
 A .NET 10 REST API with Products, Categories, Projects, and Sprints, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
-database together using Podman. Local cat breed calls use WireMock.Net by default.
+database together using Podman.
 The API also supports a non-root container image.
 
 ## Run Locally
@@ -39,8 +39,6 @@ The AppHost automatically:
 3. Waits for PostgreSQL readiness before starting the API.
 4. Applies EF Core migrations and seeds the example data in Development.
 5. Exposes the API on port 5000 and the Aspire dashboard on port 15888.
-6. Starts WireMock.Net on port 9091 and directs cat breed calls to local fixtures
-	using a dummy API key, without calling The Cat API.
 
 The first launch downloads Aspire packages and the PostgreSQL image and may take
 longer. The AppHost explicitly selects Podman; no Docker CLI alias is needed.
@@ -56,8 +54,6 @@ and run it instead of launching the API project directly.
 - Categories: http://localhost:5000/api/v1/categories
 - Projects: http://localhost:5000/api/v1/projects
 - Sprints: http://localhost:5000/api/v1/sprints
-- Cat breed fixtures: http://localhost:5000/api/v1/cat-breeds
-- WireMock mappings: http://localhost:9091/__admin/mappings
 - OpenAPI document: http://localhost:5000/openapi/v1.json
 - Aspire dashboard: http://localhost:15888 (use the authenticated login link
 	printed by the AppHost if prompted).
@@ -66,7 +62,6 @@ Stop the AppHost with `Ctrl+C` to stop the managed processes and database contai
 Run the same AppHost command next time; the database volume retains data.
 The HTTP-only dashboard is bound to localhost for local development; do not
 expose it publicly. Stop any separately running API on port 5000 before launching.
-WireMock's admin endpoint is also local development tooling; do not expose it publicly.
 
 ## Endpoints
 
@@ -101,7 +96,6 @@ WireMock's admin endpoint is also local development tooling; do not expose it pu
 | POST | `/api/v1/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
 | PUT | `/api/v1/sprints/1` | Replaces sprint 1; HTTP 200, 400 if invalid, 404 if the sprint or project does not exist, or 409 for a duplicate name |
 | DELETE | `/api/v1/sprints/1` | Deletes sprint 1; HTTP 204, or 404 if not found |
-| GET | `/api/v1/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
@@ -114,7 +108,6 @@ curl http://localhost:5000/api/v1.1/products/1
 curl http://localhost:5000/api/v2.0/products
 curl http://localhost:5000/api/v2.0/products/1
 curl http://localhost:5000/api/v1/categories
-curl http://localhost:5000/api/v1/cat-breeds
 curl http://localhost:5000/openapi/v1.json
 ```
 
@@ -158,96 +151,6 @@ environments, including Podman containers. Open http://localhost:5000/swagger to
 the endpoints and send requests directly from the documentation page.
 The underlying document remains compatible with Swagger and other OpenAPI tools.
 
-## Local WireMock
-
-In Development, the AppHost uses WireMock.Net by default. The normal command is
-unchanged and no real Cat API key is required:
-
-```powershell
-dotnet run --project src/DotnetRestApi.AppHost
-```
-
-`GET /api/v1/cat-breeds` still goes through the business service and external HTTP
-client. Aspire injects `http://localhost:9091/v1/` and the dummy key
-`wiremock-dev-key`, overriding any real key in API configuration. The mock has no
-proxy or recording configuration and cannot fall back to the live provider.
-
-Mappings are checked in under `src/DotnetRestApi.AppHost/WireMock`. The default
-fixture contains Abyssinian, Bengal, and Siamese. WireMock's request journal at
-http://localhost:9091/__admin/requests shows the local outbound requests.
-Restart the AppHost after editing a fixture file.
-
-To choose an error fixture, stop the AppHost, set a scenario, then restart:
-
-```powershell
-$env:TheCatApi__MockScenario = 'server-error'
-dotnet run --project src/DotnetRestApi.AppHost
-```
-
-| Scenario | WireMock response | API result |
-| --- | --- | --- |
-| `success` (default) | Three breeds, HTTP 200 | HTTP 200 |
-| `unauthorized` | HTTP 401 | HTTP 502 Problem Details |
-| `server-error` | HTTP 500 | HTTP 502 Problem Details |
-| `timeout` | Response delayed 35 seconds | HTTP 504 after the 30-second client timeout |
-
-Set `TheCatApi__MockScenario` back to `success` for normal fixture responses.
-The mock is started only by the development AppHost, not when running the API
-project directly or deploying the API container. Production always requires
-HTTPS. Development HTTP is allowed only for loopback URLs with the dummy key;
-real keys cannot be sent to an HTTP mock URL.
-
-## The Cat API
-
-The external client project calls `https://api.thecatapi.com/v1/breeds` and sends
-the API key in the `x-api-key` header. It reads pages of breeds, removes duplicate
-IDs, and preserves additional upstream breed fields. The key is never accepted
-from an incoming request or added to the outbound URL.
-
-The versioned base URL is configured in `src/DotnetRestApi/appsettings.json` as
-`TheCatApi:BaseUrl`, defaulting to `https://api.thecatapi.com/v1/`. The client appends
-`breeds` and pagination parameters. To override it, set `TheCatApi__BaseUrl` before
-starting the API or the AppHost in real-API mode. Only trusted absolute HTTPS URLs
-without credentials, query parameters, or fragments are accepted outside the
-development loopback mock exception. Keep real keys out of tracked settings;
-use user secrets or environment configuration instead.
-
-`GET /api/v1/cat-breeds` calls `ICatBreedService` in the business project, which calls
-`ITheCatApiClient` in the external project. External responses are mapped into
-business models and then API response models; the HTTP response fields remain
-unchanged.
-
-To opt out of WireMock locally, stop the AppHost, disable the mock, and configure
-your real key in AppHost user secrets:
-
-```powershell
-dotnet user-secrets set "TheCatApi:ApiKey" "YOUR_API_KEY" --project src/DotnetRestApi.AppHost
-$env:TheCatApi__UseWireMock = 'false'
-dotnet run --project src/DotnetRestApi.AppHost
-```
-
-Replace `YOUR_API_KEY` locally with your key from The Cat API. Aspire forwards it
-to the API as a secret parameter. Alternatively, set `TheCatApi__ApiKey` in the
-environment before starting the AppHost or API. In production, supply it through
-your hosting platform's secret manager. Do not put a real key in source control
-or request example files.
-
-To return to mocked calls, set `TheCatApi__UseWireMock` to `true` and restart.
-Production never creates the WireMock resource, even when this setting is true.
-
-Call http://localhost:5000/api/v1/cat-breeds or use the REST examples. The outbound
-HTTP timeout is 30 seconds per page, and caller cancellation is forwarded.
-Without a configured key this endpoint returns HTTP 503, while existing endpoints
-still work. Upstream HTTP/network or invalid JSON responses return HTTP 502;
-upstream timeouts return HTTP 504. Errors use Problem Details without upstream
-response bodies or credentials. API-key headers are redacted from HTTP-client logs.
-
-Run the client, business-service, and endpoint tests without a real key or network access:
-
-```powershell
-dotnet test tests/DotnetRestApi.External.Tests/DotnetRestApi.External.Tests.csproj
-```
-
 ## Logging
 
 Logs are written to the API's console. When running through Aspire, select the
@@ -269,14 +172,13 @@ and connection strings are not included in the added logs.
 
 ## Project Structure
 
-The solution contains five application projects and an external-client test project,
+The solution contains four application projects and a test project,
 with each class, interface, or record in its own file.
 
 `src/DotnetRestApi.AppHost` orchestrates local development in `org.company.apphost`:
 
 - `Program.cs`: Podman PostgreSQL, readiness dependencies, and API configuration.
 - `Properties/launchSettings.json`: local dashboard and Podman launch profile.
-- `WireMock/`: local success and error scenario mappings for cat breed calls.
 
 `src/DotnetRestApi` is the HTTP API and references the business-logic project:
 
@@ -285,7 +187,7 @@ with each class, interface, or record in its own file.
 - `Endpoints/`: per-resource endpoint mappings in `org.company.api.Endpoints`.
 - `DotnetRestApi.http`: sample requests for all endpoints.
 
-`src/DotnetRestApi.Business` contains business services and references the data and external projects:
+`src/DotnetRestApi.Business` contains business services and references the data project:
 
 - `Models/`: business models in `org.company.business.Models`.
 - `Services/`: service interfaces and implementations in `org.company.business.Services`.
@@ -300,19 +202,9 @@ with each class, interface, or record in its own file.
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
-Cat breed requests instead flow from API to Business to External, with cancellation
-forwarded to the outbound HTTP request.
+`tests/DotnetRestApi.Tests` covers the catalog, project, and sprint endpoints and services.
 
-`src/DotnetRestApi.External` contains external HTTP clients in `org.company.external`:
-
-- `ExternalRegistration.cs`: typed HttpClient registration and API-key configuration.
-- `TheCatApi/`: the breeds client, interface, options, and response model.
-
-The business project references this project; API endpoints use business service
-interfaces rather than external clients. Cat breed calls do not depend on PostgreSQL.
-`tests/DotnetRestApi.External.Tests` covers authentication headers, pagination,
-business model mapping, endpoint responses, upstream failures, missing keys, and
-cancellation.
+Run the tests with `dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj`.
 
 ## PostgreSQL Setup
 
@@ -388,9 +280,6 @@ podman run --rm -p 8080:8080 --network dotnet-rest-api --env ConnectionStrings__
 The existing Dockerfile is compatible with Podman. Inside the network, the API
 uses the database container name, not `localhost`. Host-side EF commands still
 use `Host=localhost`. Use credentials that match your database.
-
-To enable cat breed calls in the API container, set `TheCatApi__ApiKey` in the
-host environment and add `--env TheCatApi__ApiKey` to the `podman run` command.
 
 The API is available at http://localhost:8080/api/v1/products and the OpenAPI
 document at http://localhost:8080/openapi/v1.json.
