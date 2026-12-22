@@ -4,23 +4,20 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using org.company.api.Authorization;
 
 namespace org.company.tests;
 
-internal static class ProductTestAuthentication
+internal static class TestAuthentication
 {
-    public static void AddProductTestAuthentication(this IServiceCollection services)
+    public static void AddTestAuthentication(this IServiceCollection services)
     {
         services.AddAuthentication("Test")
             .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
-        services.AddAuthorizationBuilder().AddProductWritePolicy();
     }
 
-    public static void AuthenticateProductWriter(this HttpClient client, string email = "writer@example.com")
+    public static void Authenticate(this HttpClient client)
     {
-        client.DefaultRequestHeaders.Add("X-Test-User", "writer");
-        client.DefaultRequestHeaders.Add("X-Test-Email", email);
+        client.DefaultRequestHeaders.Add("X-Test-User", "test-user");
     }
 }
 
@@ -37,11 +34,6 @@ internal sealed class TestAuthenticationHandler(
         }
 
         var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "test-user") };
-        if (Request.Headers.TryGetValue("X-Test-Email", out var email))
-        {
-            var claimType = Request.Headers["X-Test-Email-Claim"] == "mapped" ? ClaimTypes.Email : "email";
-            claims.Add(new Claim(claimType, email.ToString()));
-        }
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
     }

@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.OpenApi;
-using org.company.api.Authorization;
 using org.company.api.Endpoints;
 using org.company.api.Endpoints.v1;
 using org.company.api.Endpoints.v2;
@@ -38,8 +37,7 @@ public static class Program
                 options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
             });
         builder.Services.AddAuthorizationBuilder()
-            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-            .AddProductWritePolicy();
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddApiValidation();
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
@@ -140,21 +138,18 @@ public static class Program
 
         app.MapHealth();
         app.MapOpenApi().AllowAnonymous();
-        app.MapScalarApiReference(options => options.WithTitle("Products and Categories API")).AllowAnonymous();
+        app.MapScalarApiReference(options => options.WithTitle("Projects and Sprints API")).AllowAnonymous();
         app.MapGet("/swagger", () => TypedResults.Redirect("/scalar/v1"))
             .ExcludeFromDescription()
             .AllowAnonymous();
 
         var apiV1 = app.MapGroup("/api/v1")
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
-        apiV1.MapCategories();
-        apiV1.MapProducts();
         apiV1.MapProjects();
         apiV1.MapSprints();
 
         var apiV2 = app.MapGroup("/api/v2")
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
-        apiV2.MapCategoriesV2();
         apiV2.MapProjectsV2();
 
         await app.RunAsync();

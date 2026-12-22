@@ -2,134 +2,39 @@
 @keycloakUrl = https://localhost:8080
 @accessToken = {{generateToken.response.body.$.access_token}}
 
-# For the Podman API container, change baseUrl to http://localhost:8080.
 # Run this request first. The dev/dev credentials are for local development only.
 
-### Generate a Keycloak access token (200 OK)
+### Generate a Keycloak access token
 # @name generateToken
 POST {{keycloakUrl}}/realms/catalog/protocol/openid-connect/token
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=password&client_id=catalog-client&username=dev&password=dev
 
-### Get all products (200 OK)
-GET {{baseUrl}}/api/v1/products
+### Get all projects
+GET {{baseUrl}}/api/v1/projects
 Authorization: Bearer {{accessToken}}
-Accept: application/json
 
-### Get a product by ID (200 OK)
-GET {{baseUrl}}/api/v1/products/1
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get all products (API v1.1)
-GET {{baseUrl}}/api/v1.1/products
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get all products (API v2.0)
-GET {{baseUrl}}/api/v2.0/products
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get a missing product (404 Not Found)
-GET {{baseUrl}}/api/v1/products/999
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Create a product (201 Created; createdBy and changedBy come from the token email)
-POST {{baseUrl}}/api/v1/products
+### Create a project
+POST {{baseUrl}}/api/v1/projects
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "name": "Stapler", "price": 9.50 }
+{ "displayName": "Example", "description": "Example project" }
 
-### Create a duplicate product (409 Conflict; run Create a product first)
-POST {{baseUrl}}/api/v1/products
+### Get all sprints
+GET {{baseUrl}}/api/v1/sprints
+Authorization: Bearer {{accessToken}}
+
+### Create a sprint (requires project 1)
+POST {{baseUrl}}/api/v1/sprints
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "name": "STAPLER", "price": 10 }
+{ "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14", "state": "New", "projectId": 1 }
 
-### Update to another product's name (409 Conflict; requires the seeded products)
-PUT {{baseUrl}}/api/v1/products/2
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "NOTEBOOK", "price": 1.49 }
-
-### Update a product (200 OK; changedBy comes from the token email, createdBy is preserved)
-PUT {{baseUrl}}/api/v1/products/1
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "Notebook A5", "price": 5.25 }
-
-### Delete a product (204 No Content)
-DELETE {{baseUrl}}/api/v1/products/3
-Authorization: Bearer {{accessToken}}
-
-### Get all categories (200 OK)
-GET {{baseUrl}}/api/v1/categories
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get a category by ID (200 OK)
-GET {{baseUrl}}/api/v1/categories/1
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Create a category (201 Created)
-POST {{baseUrl}}/api/v1/categories
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "Office" }
-
-### Update a category (200 OK)
-PUT {{baseUrl}}/api/v1/categories/1
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "Stationery & Paper" }
-
-### Delete a category (204 No Content)
-DELETE {{baseUrl}}/api/v1/categories/2
-Authorization: Bearer {{accessToken}}
-
-### Get all categories (API v2)
-GET {{baseUrl}}/api/v2/categories
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get a category by ID (API v2)
-GET {{baseUrl}}/api/v2/categories/1
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Create a category (API v2, 201 Created)
-POST {{baseUrl}}/api/v2/categories
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "displayName": "Office" }
-
-### Update a category (API v2, 200 OK)
-PUT {{baseUrl}}/api/v2/categories/1
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "displayName": "Stationery & Paper" }
-
-### Delete a category (API v2, 204 No Content)
-DELETE {{baseUrl}}/api/v2/categories/2
-Authorization: Bearer {{accessToken}}
-Accept: application/json
-
-### Get the OpenAPI document (200 OK)
+### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json
-Accept: application/json
 
 ### Get health
 GET {{baseUrl}}/health
-Accept: application/json
