@@ -11,7 +11,7 @@ public sealed class ConflictExceptionHandler(
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        if (exception is not ConflictException)
+        if (exception is not ConflictException conflict)
         {
             return false;
         }
@@ -26,7 +26,7 @@ public sealed class ConflictExceptionHandler(
             {
                 Status = StatusCodes.Status409Conflict,
                 Title = "Conflict",
-                Detail = "A product with the same name already exists.",
+                Detail = conflict.Message,
                 Instance = httpContext.Request.Path
             }
         });

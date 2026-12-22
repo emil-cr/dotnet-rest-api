@@ -43,4 +43,23 @@ public sealed class CatalogReader(CatalogDbContext context, ILogger<CatalogReade
         logger.LogDebug("PostgreSQL category lookup for {CategoryId} completed with Found={Found}", id, category is not null);
         return category;
     }
+
+    public async Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken)
+    {
+        logger.LogDebug("Querying projects from PostgreSQL");
+        var projects = await context.Projects.AsNoTracking()
+            .OrderBy(project => project.Id)
+            .ToListAsync(cancellationToken);
+        logger.LogDebug("PostgreSQL returned {ProjectCount} projects", projects.Count);
+        return projects;
+    }
+
+    public async Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken)
+    {
+        logger.LogDebug("Querying project {ProjectId} from PostgreSQL", id);
+        var project = await context.Projects.AsNoTracking()
+            .SingleOrDefaultAsync(project => project.Id == id, cancellationToken);
+        logger.LogDebug("PostgreSQL project lookup for {ProjectId} completed with Found={Found}", id, project is not null);
+        return project;
+    }
 }

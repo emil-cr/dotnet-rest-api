@@ -40,7 +40,7 @@ public static class Program
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddProductWritePolicy();
-        builder.Services.AddValidation();
+        builder.Services.AddApiValidation();
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
@@ -150,11 +150,13 @@ public static class Program
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
         apiV1.MapCategories();
         apiV1.MapProducts();
+        apiV1.MapProjects();
         apiV1.MapCatBreeds();
 
         var apiV2 = app.MapGroup("/api/v2")
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
         apiV2.MapCategoriesV2();
+        apiV2.MapProjectsV2();
 
         await app.RunAsync();
     }

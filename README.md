@@ -1,6 +1,6 @@
 # dotnet-rest-api
 
-A .NET 10 REST API with Products and Categories, EF Core PostgreSQL persistence,
+A .NET 10 REST API with Products, Categories, and Projects, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman. Local cat breed calls use WireMock.Net by default.
 The API also supports a non-root container image.
@@ -54,6 +54,7 @@ and run it instead of launching the API project directly.
 - Products v1.1: http://localhost:5000/api/v1.1/products
 - Products v2.0: http://localhost:5000/api/v2.0/products
 - Categories: http://localhost:5000/api/v1/categories
+- Projects: http://localhost:5000/api/v1/projects
 - Cat breed fixtures: http://localhost:5000/api/v1/cat-breeds
 - WireMock mappings: http://localhost:9091/__admin/mappings
 - OpenAPI document: http://localhost:5000/openapi/v1.json
@@ -89,6 +90,11 @@ WireMock's admin endpoint is also local development tooling; do not expose it pu
 | POST | `/api/v2/categories` | Creates a category (`displayName`), API version 2 |
 | PUT | `/api/v2/categories/1` | Replaces category 1, API version 2 |
 | DELETE | `/api/v2/categories/1` | Deletes category 1, API version 2 |
+| GET | `/api/v1/projects`, `/api/v2/projects` | All projects |
+| GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
+| POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
+| PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
+| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, or 404 if not found |
 | GET | `/api/v1/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
@@ -106,12 +112,19 @@ curl http://localhost:5000/api/v1/cat-breeds
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Products and categories are stored in PostgreSQL through the business and data
+Products, categories, and projects are stored in PostgreSQL through the business and data
 projects. The initial migration seeds the example products and categories.
 Product names are unique case-insensitively (for example, `Notebook` and
 `NOTEBOOK` conflict). PostgreSQL enforces this for both creation and updates,
 including concurrent requests; duplicate names return HTTP 409 Problem Details.
 Updating a product without changing its name is allowed.
+Project names are also unique case-insensitively and limited to 200 characters;
+both the name and description are required. The `AddProjects` migration creates
+the projects table and enforces name uniqueness in PostgreSQL. Both API versions
+operate on the same projects and require authentication. V1 uses `displayName`,
+while v2 uses `name` and returns a server-generated UTC `created_at` timestamp.
+The timestamp is immutable; projects that existed before the
+`AddProjectCreatedAt` migration receive the migration time instead.
 Products include `createdBy` and `changedBy` in responses. On POST, both are
 set from the authenticated token's email claim; on PUT, only `changedBy` is
 updated and `createdBy` is preserved. These values cannot be supplied through

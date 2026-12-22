@@ -8,4 +8,6 @@ public interface ICatalogReader
     Task<ProductEntity?> GetProductByIdAsync(int id, CancellationToken cancellationToken);
     Task<IReadOnlyList<CategoryEntity>> GetCategoriesAsync(CancellationToken cancellationToken);
     Task<CategoryEntity?> GetCategoryByIdAsync(int id, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken);
+    Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken);
 }

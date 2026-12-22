@@ -52,6 +52,38 @@ public sealed class ProductConflictTests
     }
 
     [Fact]
+    public async Task DuplicateProjectNameIsTranslatedToBusinessConflict()
+    {
+        var databaseError = CreateDatabaseError(CatalogDbContext.ProjectNameUniqueIndex);
+        await using var context = CreateContext(databaseError);
+        var service = new ProjectService(
+            new CatalogReader(context, NullLogger<CatalogReader>.Instance),
+            new CatalogWriter(context, NullLogger<CatalogWriter>.Instance),
+            NullLogger<ProjectService>.Instance);
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.CreateAsync("ALPHA", "Description", CancellationToken.None));
+
+        var duplicate = Assert.IsType<DuplicateProjectNameException>(exception.InnerException);
+        Assert.Same(databaseError, duplicate.InnerException);
+    }
+
+    [Theory]
+    [InlineData(CatalogDbContext.ProductNameUniqueIndex, PostgresErrorCodes.UniqueViolation)]
+    [InlineData(CatalogDbContext.ProjectNameUniqueIndex, PostgresErrorCodes.CheckViolation)]
+    public async Task UnrelatedProjectDatabaseErrorsAreNotTranslated(string constraint, string sqlState)
+    {
+        var databaseError = CreateDatabaseError(constraint, sqlState);
+        await using var context = CreateContext(databaseError);
+        var writer = new CatalogWriter(context, NullLogger<CatalogWriter>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DbUpdateException>(() =>
+            writer.AddProjectAsync("Alpha", "Description", CancellationToken.None));
+
+        Assert.Same(databaseError, exception);
+    }
+
+    [Fact]
     public async Task DuplicatePostReturnsSafeConflictProblemDetails()
     {
         await using var context = CreateContext(CreateDatabaseError(CatalogDbContext.ProductNameUniqueIndex));

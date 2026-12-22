@@ -14,6 +14,7 @@ public static class BusinessRegistration
         services.AddDataAccess(connectionString);
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ICategoryService, CategoryService>();
+        services.AddScoped<IProjectService, ProjectService>();
 
         return services;
     }
