@@ -34,8 +34,6 @@ public sealed class ProjectEndpointTests
         });
         using var scope = provider.CreateScope();
 
-        Assert.IsType<ProductService>(scope.ServiceProvider.GetRequiredService<IProductService>());
-        Assert.IsType<CategoryService>(scope.ServiceProvider.GetRequiredService<ICategoryService>());
         Assert.IsType<ProjectService>(scope.ServiceProvider.GetRequiredService<IProjectService>());
         Assert.IsType<SprintService>(scope.ServiceProvider.GetRequiredService<ISprintService>());
     }
@@ -48,7 +46,7 @@ public sealed class ProjectEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        client.AuthenticateProductWriter();
+        client.Authenticate();
 
         var beforeCreate = DateTime.UtcNow;
         using var created = await client.PostAsJsonAsync(path, Payload(path, "Alpha", "First project"));
@@ -102,7 +100,7 @@ public sealed class ProjectEndpointTests
         using var client = app.GetTestClient();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path)).StatusCode);
-        client.AuthenticateProductWriter();
+        client.Authenticate();
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, Payload(path, " ", "A"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, Payload(path, new string('x', 201), "A"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, Payload(path, "A", ""))).StatusCode);
@@ -145,7 +143,7 @@ public sealed class ProjectEndpointTests
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
-        builder.Services.AddProductTestAuthentication();
+        builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddSingleton<IProjectRepository, ProjectStore>();

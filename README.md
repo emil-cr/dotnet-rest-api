@@ -1,6 +1,6 @@
 # dotnet-rest-api
 
-A .NET 10 REST API with Products, Categories, Projects, and Sprints, EF Core PostgreSQL persistence,
+A .NET 10 REST API with Projects and Sprints, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman.
 The API also supports a non-root container image.
@@ -37,7 +37,7 @@ The AppHost automatically:
 1. Starts PostgreSQL 17 in Podman with a persistent data volume.
 2. Supplies the API's `ConnectionStrings__Postgres` value without a manual password.
 3. Waits for PostgreSQL readiness before starting the API.
-4. Applies EF Core migrations and seeds the example data in Development.
+4. Applies EF Core migrations in Development.
 5. Exposes the API on port 5000 and the Aspire dashboard on port 15888.
 
 The first launch downloads Aspire packages and the PostgreSQL image and may take
@@ -48,10 +48,6 @@ and run it instead of launching the API project directly.
 ### Open the API
 
 - Interactive documentation: http://localhost:5000/swagger
-- Products: http://localhost:5000/api/v1/products
-- Products v1.1: http://localhost:5000/api/v1.1/products
-- Products v2.0: http://localhost:5000/api/v2.0/products
-- Categories: http://localhost:5000/api/v1/categories
 - Projects: http://localhost:5000/api/v1/projects
 - Sprints: http://localhost:5000/api/v1/sprints
 - OpenAPI document: http://localhost:5000/openapi/v1.json
@@ -67,25 +63,6 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/api/v1/products` | All products |
-| GET | `/api/v1/products/1` | Product with ID 1, or HTTP 404 if not found |
-| POST | `/api/v1/products` | Creates a product (`name`, `price`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
-| PUT | `/api/v1/products/1` | Replaces product 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
-| DELETE | `/api/v1/products/1` | Deletes product 1; HTTP 204, or 404 if not found |
-| GET | `/api/v1.1/products` | All products, API version 1.1 |
-| GET | `/api/v1.1/products/1` | Product with ID 1, API version 1.1 |
-| GET | `/api/v2.0/products` | All products, API version 2.0 |
-| GET | `/api/v2.0/products/1` | Product with ID 1, API version 2.0 |
-| GET | `/api/v1/categories` | All categories |
-| GET | `/api/v1/categories/1` | Category with ID 1, or HTTP 404 if not found |
-| POST | `/api/v1/categories` | Creates a category (`name`); HTTP 201 with `Location`, or 400 if invalid |
-| PUT | `/api/v1/categories/1` | Replaces category 1; HTTP 200, 400 if invalid, or 404 if not found |
-| DELETE | `/api/v1/categories/1` | Deletes category 1; HTTP 204, or 404 if not found |
-| GET | `/api/v2/categories` | All categories, API version 2 (`displayName`) |
-| GET | `/api/v2/categories/1` | Category with ID 1, API version 2 |
-| POST | `/api/v2/categories` | Creates a category (`displayName`), API version 2 |
-| PUT | `/api/v2/categories/1` | Replaces category 1, API version 2 |
-| DELETE | `/api/v2/categories/1` | Deletes category 1, API version 2 |
 | GET | `/api/v1/projects`, `/api/v2/projects` | All projects |
 | GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
@@ -101,46 +78,22 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | GET | `/swagger` | Redirect to the interactive documentation |
 
 ```sh
-curl http://localhost:5000/api/v1/products
-curl http://localhost:5000/api/v1/products/1
-curl http://localhost:5000/api/v1.1/products
-curl http://localhost:5000/api/v1.1/products/1
-curl http://localhost:5000/api/v2.0/products
-curl http://localhost:5000/api/v2.0/products/1
-curl http://localhost:5000/api/v1/categories
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Products, categories, projects, and sprints are stored in PostgreSQL through the business and data
-projects. The initial migration seeds the example products and categories.
-Product names are unique case-insensitively (for example, `Notebook` and
-`NOTEBOOK` conflict). PostgreSQL enforces this for both creation and updates,
-including concurrent requests; duplicate names return HTTP 409 Problem Details.
-Updating a product without changing its name is allowed.
-Project names are also unique case-insensitively and limited to 200 characters;
-both the name and description are required. The `AddProjects` migration creates
-the projects table and enforces name uniqueness in PostgreSQL. Both API versions
+Projects and sprints are stored in PostgreSQL through the business and data projects.
+Project names are unique case-insensitively and limited to 200 characters;
+both the name and description are required. PostgreSQL enforces name uniqueness.
+Both API versions
 operate on the same projects and require authentication. V1 uses `displayName`,
 while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
-The timestamp is immutable; projects that existed before the
-`AddProjectCreatedAt` migration receive the migration time instead.
+The timestamp is immutable.
 Sprints are available only in v1 and require authentication. POST and PUT accept
 `name`, `startDate`, `endDate`, `state`, and `projectId`. Dates use `YYYY-MM-DD`;
 the end date cannot precede the start date. State must be `New`, `Active`, or
 `Closed`. Names are required, limited to 200 characters, and unique
 case-insensitively within each project. Project deletion returns HTTP 409 while
-the project has sprints. Apply the `AddSprints` migration before using sprints.
-Products include `createdBy` and `changedBy` in responses. On POST, both are
-set from the authenticated token's email claim; on PUT, only `changedBy` is
-updated and `createdBy` is preserved. These values cannot be supplied through
-the request body. Product POST/PUT return HTTP 403 if an authenticated token
-has no non-empty email claim (and HTTP 401 if not authenticated).
-The `ProductAuditEmails` migration adds the PostgreSQL columns `created_by`
-and `changed_by`. Legacy products retain null audit values until updated;
-updating them sets `changedBy` but leaves their unknown `createdBy` null.
-The `UniqueProductNames` migration must be applied before using this rule.
-If existing rows have duplicate names ignoring case, resolve those duplicates
-before applying the migration; no existing products are automatically deleted or renamed.
+the project has sprints.
 Example requests are also available in [DotnetRestApi.rest](DotnetRestApi.rest),
 included under Solution Items. With the VS Code REST Client extension installed,
 select **Send Request** above a request to execute it. Set `baseUrl` to
@@ -158,7 +111,7 @@ Logs are written to the API's console. When running through Aspire, select the
 directly, logs appear in that terminal; for a container, use `podman logs <name>`.
 
 - HTTP requests: method, path, status code, and elapsed duration at Information level.
-- Business services: result counts, product IDs, and missing-product outcomes at
+- Business services: result counts, resource IDs, and missing-resource outcomes at
 	Information level; operation starts at Debug level.
 - Data reader: query starts, result counts, and lookup outcomes at Debug level.
 - Request scopes: request identifiers correlate endpoint and service messages.
@@ -183,7 +136,6 @@ with each class, interface, or record in its own file.
 `src/DotnetRestApi` is the HTTP API and references the business-logic project:
 
 - `Program.cs`: application startup in the `org.company.api` namespace.
-- `Models/`: resource records in `org.company.api.Models`.
 - `Endpoints/`: per-resource endpoint mappings in `org.company.api.Endpoints`.
 - `DotnetRestApi.http`: sample requests for all endpoints.
 
@@ -195,14 +147,14 @@ with each class, interface, or record in its own file.
 `src/DotnetRestApi.Data` contains EF Core PostgreSQL persistence in `org.company.data`:
 
 - `Entities/`: database entities, separate from business and API models.
-- `CatalogDbContext.cs`: table mappings and seed data.
+- `CatalogDbContext.cs`: table mappings.
 - `Repositories/`: resource-specific reads and writes; reads use no tracking.
 - `Migrations/`: the initial migration and EF Core model snapshot.
 
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
-`tests/DotnetRestApi.Tests` covers the catalog, project, and sprint endpoints and services.
+`tests/DotnetRestApi.Tests` covers the project and sprint endpoints and services.
 
 Run the tests with `dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj`.
 
@@ -239,11 +191,19 @@ dotnet run --project src/DotnetRestApi --urls http://localhost:5000
 
 The PostgreSQL role must be able to create the database, or the database must
 already exist with schema creation permissions. The initial migration creates
-`Products` and `Categories` and inserts the documented examples. Migrations are
+the projects and sprints tables. Migrations are
 applied explicitly in this manual workflow and in Production. The AppHost opts
 into automatic application with `Database__ApplyMigrations=true`, and the API
 honors that flag only in Development. Production ignores the flag. Use a reviewed
 migration script or explicit EF deployment step for production databases.
+
+**Migration reset:** This baseline replaces the previous migration history and
+requires an empty database. Existing databases and the AppHost's persistent
+PostgreSQL volume are not reset automatically; attempting to apply the baseline
+to the old schema will fail. Back up any project and sprint data you need, then
+replace the old database with an empty one before applying the baseline. Resetting
+the database deletes all its data. A data-preserving upgrade requires a separately
+planned migration and migration-history reconciliation.
 
 To create a migration after changing the EF model:
 
@@ -281,7 +241,7 @@ The existing Dockerfile is compatible with Podman. Inside the network, the API
 uses the database container name, not `localhost`. Host-side EF commands still
 use `Host=localhost`. Use credentials that match your database.
 
-The API is available at http://localhost:8080/api/v1/products and the OpenAPI
+The API is available at http://localhost:8080/api/v1/projects and the OpenAPI
 document at http://localhost:8080/openapi/v1.json.
 Interactive documentation is available at http://localhost:8080/swagger.
 

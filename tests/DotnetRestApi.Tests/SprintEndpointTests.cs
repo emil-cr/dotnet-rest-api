@@ -26,7 +26,7 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        client.AuthenticateProductWriter();
+        client.Authenticate();
 
         using var created = await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint 1", "New", 1));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -57,7 +57,7 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        client.AuthenticateProductWriter();
+        client.Authenticate();
 
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("SPRINT", "New", 2))).StatusCode);
@@ -76,7 +76,7 @@ public sealed class SprintEndpointTests
         await app.StartAsync();
         using var client = app.GetTestClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/sprints")).StatusCode);
-        client.AuthenticateProductWriter();
+        client.Authenticate();
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload(" ", "New", 1))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload(new string('x', 201), "New", 1))).StatusCode);
@@ -100,7 +100,7 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        client.AuthenticateProductWriter();
+        client.Authenticate();
         using var response = await client.DeleteAsync(path);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("A project with sprints cannot be deleted.", await response.Content.ReadAsStringAsync());
@@ -117,7 +117,7 @@ public sealed class SprintEndpointTests
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
-        builder.Services.AddProductTestAuthentication();
+        builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddSingleton<ISprintRepository, SprintStore>();

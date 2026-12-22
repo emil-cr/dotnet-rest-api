@@ -1,94 +1,16 @@
 @baseUrl = http://localhost:5000
+@accessToken = replace-with-access-token
 
 ### Get health status
 GET {{baseUrl}}/health
 
-### Get all products
-GET {{baseUrl}}/api/v1/products
+### Get all projects
+GET {{baseUrl}}/api/v1/projects
+Authorization: Bearer {{accessToken}}
 
-### Get a product by ID
-GET {{baseUrl}}/api/v1/products/1
-
-### Get all products (API v1.1)
-GET {{baseUrl}}/api/v1.1/products
-
-### Get all products (API v2.0)
-GET {{baseUrl}}/api/v2.0/products
-
-### Get a missing product
-GET {{baseUrl}}/api/v1/products/999
-
-### Create a product (201 Created)
-POST {{baseUrl}}/api/v1/products
-Content-Type: application/json
-
-{ "name": "Stapler", "price": 9.50 }
-
-### Create an invalid product (400 Bad Request)
-POST {{baseUrl}}/api/v1/products
-Content-Type: application/json
-
-{ "name": "", "price": -1 }
-
-### Update a product (200 OK)
-PUT {{baseUrl}}/api/v1/products/1
-Content-Type: application/json
-
-{ "name": "Notebook A5", "price": 5.25 }
-
-### Update a missing product (404 Not Found)
-PUT {{baseUrl}}/api/v1/products/999
-Content-Type: application/json
-
-{ "name": "Missing", "price": 1 }
-
-### Delete a product (204 No Content)
-DELETE {{baseUrl}}/api/v1/products/3
-
-### Delete a missing product (404 Not Found)
-DELETE {{baseUrl}}/api/v1/products/999
-
-### Get all categories
-GET {{baseUrl}}/api/v1/categories
-
-### Get a category by ID
-GET {{baseUrl}}/api/v1/categories/1
-
-### Create a category (201 Created)
-POST {{baseUrl}}/api/v1/categories
-Content-Type: application/json
-
-{ "name": "Office" }
-
-### Update a category (200 OK)
-PUT {{baseUrl}}/api/v1/categories/1
-Content-Type: application/json
-
-{ "name": "Stationery & Paper" }
-
-### Delete a category (204 No Content)
-DELETE {{baseUrl}}/api/v1/categories/2
-
-### Get all categories (API v2)
-GET {{baseUrl}}/api/v2/categories
-
-### Get a category by ID (API v2)
-GET {{baseUrl}}/api/v2/categories/1
-
-### Create a category (API v2, 201 Created)
-POST {{baseUrl}}/api/v2/categories
-Content-Type: application/json
-
-{ "displayName": "Office" }
-
-### Update a category (API v2, 200 OK)
-PUT {{baseUrl}}/api/v2/categories/1
-Content-Type: application/json
-
-{ "displayName": "Stationery & Paper" }
-
-### Delete a category (API v2, 204 No Content)
-DELETE {{baseUrl}}/api/v2/categories/2
+### Get all sprints
+GET {{baseUrl}}/api/v1/sprints
+Authorization: Bearer {{accessToken}}
 
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json

@@ -10,8 +10,6 @@ public static class BusinessRegistration
     public static IServiceCollection AddBusinessServices(this IServiceCollection services, string connectionString)
     {
         services.AddDataAccess(connectionString);
-        services.AddScoped<IProductService, ProductService>();
-        services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<IProjectService, ProjectService>();
         services.AddScoped<ISprintService, SprintService>();
 
