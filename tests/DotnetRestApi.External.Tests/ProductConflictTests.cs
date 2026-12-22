@@ -15,8 +15,7 @@ using org.company.business.Exceptions;
 using org.company.business.Services;
 using org.company.data;
 using org.company.data.Exceptions;
-using org.company.data.Readers;
-using org.company.data.Writers;
+using org.company.data.Repositories;
 using Xunit;
 
 namespace org.company.external.Tests;
@@ -57,8 +56,7 @@ public sealed class ProductConflictTests
         var databaseError = CreateDatabaseError(CatalogDbContext.ProjectNameUniqueIndex);
         await using var context = CreateContext(databaseError);
         var service = new ProjectService(
-            new CatalogReader(context, NullLogger<CatalogReader>.Instance),
-            new CatalogWriter(context, NullLogger<CatalogWriter>.Instance),
+            new ProjectRepository(context, NullLogger<ProjectRepository>.Instance),
             NullLogger<ProjectService>.Instance);
 
         var exception = await Assert.ThrowsAsync<ConflictException>(() =>
@@ -75,10 +73,10 @@ public sealed class ProductConflictTests
     {
         var databaseError = CreateDatabaseError(constraint, sqlState);
         await using var context = CreateContext(databaseError);
-        var writer = new CatalogWriter(context, NullLogger<CatalogWriter>.Instance);
+        var repository = new ProjectRepository(context, NullLogger<ProjectRepository>.Instance);
 
         var exception = await Assert.ThrowsAsync<DbUpdateException>(() =>
-            writer.AddProjectAsync("Alpha", "Description", CancellationToken.None));
+            repository.AddProjectAsync("Alpha", "Description", CancellationToken.None));
 
         Assert.Same(databaseError, exception);
     }
@@ -128,8 +126,7 @@ public sealed class ProductConflictTests
             .Options);
 
     private static ProductService CreateService(CatalogDbContext context) =>
-        new(new CatalogReader(context, NullLogger<CatalogReader>.Instance),
-            new CatalogWriter(context, NullLogger<CatalogWriter>.Instance),
+        new(new ProductRepository(context, NullLogger<ProductRepository>.Instance),
             NullLogger<ProductService>.Instance);
 
     private sealed class FailingSaveChangesInterceptor(DbUpdateException exception) : SaveChangesInterceptor

@@ -122,7 +122,7 @@ Project names are also unique case-insensitively and limited to 200 characters;
 both the name and description are required. The `AddProjects` migration creates
 the projects table and enforces name uniqueness in PostgreSQL. Both API versions
 operate on the same projects and require authentication. V1 uses `displayName`,
-while v2 uses `name` and returns a server-generated UTC `created_at` timestamp.
+while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
 The timestamp is immutable; projects that existed before the
 `AddProjectCreatedAt` migration receive the migration time instead.
 Products include `createdBy` and `changedBy` in responses. On POST, both are
@@ -282,11 +282,11 @@ with each class, interface, or record in its own file.
 
 - `Entities/`: database entities, separate from business and API models.
 - `CatalogDbContext.cs`: table mappings and seed data.
-- `Readers/`: asynchronous, no-tracking database reads.
+- `Repositories/`: resource-specific reads and writes; reads use no tracking.
 - `Migrations/`: the initial migration and EF Core model snapshot.
 
 Dependencies flow from API to Business to Data. Scoped business services use
-`ICatalogReader` to read PostgreSQL data and map it into business models; the API
+resource-specific repositories to access PostgreSQL and map data into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
 Cat breed requests instead flow from API to Business to External, with cancellation
 forwarded to the outbound HTTP request.

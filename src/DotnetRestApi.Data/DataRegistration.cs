@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using org.company.data.Readers;
-using org.company.data.Writers;
+using org.company.data.Repositories;
 
 namespace org.company.data;
 
@@ -12,8 +11,9 @@ public static class DataRegistration
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         services.AddDbContext<CatalogDbContext>(options => options.UseNpgsql(connectionString));
-        services.AddScoped<ICatalogReader, CatalogReader>();
-        services.AddScoped<ICatalogWriter, CatalogWriter>();
+        services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<ICategoryRepository, CategoryRepository>();
+        services.AddScoped<IProjectRepository, ProjectRepository>();
 
         return services;
     }
