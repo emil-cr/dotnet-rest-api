@@ -15,7 +15,7 @@ using BusinessCategory = org.company.business.Models.Category;
 using BusinessProduct = org.company.business.Models.Product;
 using Xunit;
 
-namespace org.company.external.Tests;
+namespace org.company.tests;
 
 public sealed class CatalogWriteEndpointTests
 {

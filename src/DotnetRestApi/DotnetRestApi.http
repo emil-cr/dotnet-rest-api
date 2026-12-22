@@ -92,6 +92,3 @@ DELETE {{baseUrl}}/api/v2/categories/2
 
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json
-
-### Get all cat breeds (requires TheCatApi__ApiKey on the server)
-GET {{baseUrl}}/api/v1/cat-breeds

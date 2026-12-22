@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using org.company.api.Authorization;
 
-namespace org.company.external.Tests;
+namespace org.company.tests;
 
 internal static class ProductTestAuthentication
 {

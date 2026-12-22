@@ -4,7 +4,6 @@ WORKDIR /src
 COPY src/DotnetRestApi/DotnetRestApi.csproj src/DotnetRestApi/
 COPY src/DotnetRestApi.Business/DotnetRestApi.Business.csproj src/DotnetRestApi.Business/
 COPY src/DotnetRestApi.Data/DotnetRestApi.Data.csproj src/DotnetRestApi.Data/
-COPY src/DotnetRestApi.External/DotnetRestApi.External.csproj src/DotnetRestApi.External/
 RUN dotnet restore src/DotnetRestApi/DotnetRestApi.csproj
 
 COPY src/ src/
