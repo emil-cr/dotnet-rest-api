@@ -13,7 +13,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.14" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DotnetRestApi.External/DotnetRestApi.External.csproj" />
