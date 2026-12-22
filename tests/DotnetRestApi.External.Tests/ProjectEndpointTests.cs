@@ -10,17 +10,35 @@ using org.company.api;
 using org.company.api.Endpoints.v1;
 using org.company.api.Endpoints.v2;
 using org.company.api.Middleware;
+using org.company.business;
 using org.company.business.Services;
 using org.company.data.Entities;
 using org.company.data.Exceptions;
-using org.company.data.Readers;
-using org.company.data.Writers;
+using org.company.data.Repositories;
 using Xunit;
 
 namespace org.company.external.Tests;
 
 public sealed class ProjectEndpointTests
 {
+    [Fact]
+    public void RegistersResourceSpecificServices()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBusinessServices("Host=localhost;Database=unused;Username=unused");
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        using var scope = provider.CreateScope();
+
+        Assert.IsType<ProductService>(scope.ServiceProvider.GetRequiredService<IProductService>());
+        Assert.IsType<CategoryService>(scope.ServiceProvider.GetRequiredService<ICategoryService>());
+        Assert.IsType<ProjectService>(scope.ServiceProvider.GetRequiredService<IProjectService>());
+    }
+
     [Theory]
     [InlineData("/api/v1/projects", "/api/v2/projects")]
     [InlineData("/api/v2/projects", "/api/v1/projects")]
@@ -48,7 +66,7 @@ public sealed class ProjectEndpointTests
         Assert.Equal(listTimestamp, fetchedTimestamp);
 
         var updatePayload = Payload(otherPath, "alpha", "Updated");
-        updatePayload["created_at"] = DateTime.UtcNow.AddYears(1).ToString("O");
+        updatePayload["createdAt"] = DateTime.UtcNow.AddYears(1).ToString("O");
         using var updated = await client.PutAsJsonAsync($"{otherPath}/1", updatePayload);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         var updatedTimestamp = AssertProject(await updated.Content.ReadFromJsonAsync<JsonElement>(), otherPath, "alpha", "Updated");
@@ -103,7 +121,7 @@ public sealed class ProjectEndpointTests
         var isV1 = path.Contains("/v1/");
         var expectedProperties = isV1
             ? new[] { "description", "displayName", "id" }
-            : new[] { "created_at", "description", "id", "name" };
+            : new[] { "createdAt", "description", "id", "name" };
         Assert.Equal(expectedProperties, project.EnumerateObject().Select(property => property.Name).OrderBy(property => property, StringComparer.Ordinal));
         Assert.Equal(1, project.GetProperty("id").GetInt32());
         Assert.Equal(name, project.GetProperty(isV1 ? "displayName" : "name").GetString());
@@ -113,7 +131,7 @@ public sealed class ProjectEndpointTests
             return null;
         }
 
-        var createdAt = project.GetProperty("created_at").GetDateTime();
+        var createdAt = project.GetProperty("createdAt").GetDateTime();
         Assert.Equal(DateTimeKind.Utc, createdAt.Kind);
         return createdAt;
     }
@@ -129,9 +147,7 @@ public sealed class ProjectEndpointTests
         builder.Services.AddProductTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
-        builder.Services.AddSingleton<ProjectStore>();
-        builder.Services.AddSingleton<ICatalogReader>(services => services.GetRequiredService<ProjectStore>());
-        builder.Services.AddSingleton<ICatalogWriter>(services => services.GetRequiredService<ProjectStore>());
+        builder.Services.AddSingleton<IProjectRepository, ProjectStore>();
         builder.Services.AddScoped<IProjectService, ProjectService>();
 
         var app = builder.Build();
@@ -143,7 +159,7 @@ public sealed class ProjectEndpointTests
         return app;
     }
 
-    private sealed class ProjectStore : ICatalogReader, ICatalogWriter
+    private sealed class ProjectStore : IProjectRepository
     {
         private readonly Dictionary<int, ProjectEntity> projects = [];
         private int nextId = 1;
@@ -185,16 +201,5 @@ public sealed class ProjectEndpointTests
                 throw new DuplicateProjectNameException(new InvalidOperationException("database detail"));
             }
         }
-
-        public Task<IReadOnlyList<ProductEntity>> GetProductsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProductEntity?> GetProductByIdAsync(int id, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<CategoryEntity>> GetCategoriesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<CategoryEntity?> GetCategoryByIdAsync(int id, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProductEntity> AddProductAsync(string name, decimal price, string email, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProductEntity?> UpdateProductAsync(int id, string name, decimal price, string email, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> DeleteProductAsync(int id, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<CategoryEntity> AddCategoryAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<CategoryEntity?> UpdateCategoryAsync(int id, string name, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> DeleteCategoryAsync(int id, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
