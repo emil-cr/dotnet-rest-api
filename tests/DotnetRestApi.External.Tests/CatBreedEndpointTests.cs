@@ -34,7 +34,7 @@ public sealed class CatBreedEndpointTests
         await app.StartAsync();
         using var httpClient = app.GetTestClient();
 
-        using var response = await httpClient.GetAsync("/api/cat-breeds");
+        using var response = await httpClient.GetAsync("/api/v1/cat-breeds");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -63,7 +63,7 @@ public sealed class CatBreedEndpointTests
         await app.StartAsync();
         using var httpClient = app.GetTestClient();
 
-        using var response = await httpClient.GetAsync("/api/cat-breeds");
+        using var response = await httpClient.GetAsync("/api/v1/cat-breeds");
         var json = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(expectedStatus, response.StatusCode);
@@ -78,7 +78,7 @@ public sealed class CatBreedEndpointTests
         await app.StartAsync();
         using var httpClient = app.GetTestClient();
 
-        using var response = await httpClient.GetAsync("/api/cat-breeds");
+        using var response = await httpClient.GetAsync("/api/v1/cat-breeds");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
@@ -98,7 +98,7 @@ public sealed class CatBreedEndpointTests
         await app.StartAsync();
         using var httpClient = app.GetTestClient();
 
-        using var response = await httpClient.GetAsync("/api/cat-breeds");
+        using var response = await httpClient.GetAsync("/api/v1/cat-breeds");
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
@@ -116,7 +116,7 @@ public sealed class CatBreedEndpointTests
         }
 
         var app = builder.Build();
-        app.MapCatBreeds();
+        app.MapGroup("/api/v1").MapCatBreeds();
         return app;
     }
 }

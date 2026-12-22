@@ -5,6 +5,8 @@ namespace org.company.data;
 
 public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbContext(options)
 {
+    public const string ProductNameUniqueIndex = "IX_Products_NormalizedName";
+
     public DbSet<ProductEntity> Products => Set<ProductEntity>();
     public DbSet<CategoryEntity> Categories => Set<CategoryEntity>();
 
@@ -14,7 +16,12 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         products.ToTable("Products");
         products.HasKey(product => product.Id);
         products.Property(product => product.Name).HasMaxLength(200).IsRequired();
+        products.Property<string>("NormalizedName")
+            .HasComputedColumnSql("lower(\"Name\")", stored: true);
+        products.HasIndex("NormalizedName").IsUnique().HasDatabaseName(ProductNameUniqueIndex);
         products.Property(product => product.Price).HasPrecision(18, 2);
+        products.Property(product => product.CreatedBy).HasColumnName("created_by");
+        products.Property(product => product.ChangedBy).HasColumnName("changed_by");
         products.HasData(
             new ProductEntity { Id = 1, Name = "Notebook", Price = 4.99m },
             new ProductEntity { Id = 2, Name = "Pen", Price = 1.49m },

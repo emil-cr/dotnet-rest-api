@@ -1,4 +1,11 @@
+using System.ComponentModel;
+
 namespace org.company.api.Models;
 
-/// <summary>Represents a product category returned by the API.</summary>
-public sealed record Category(int Id, string Name);
+[Description("Represents a category returned by the API.")]
+public sealed record Category(
+    [Description("The category's unique identifier.")] 
+    int Id,
+    [Description("The category's display name.")] 
+    string Name
+);

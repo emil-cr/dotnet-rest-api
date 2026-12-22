@@ -50,9 +50,11 @@ and run it instead of launching the API project directly.
 ### Open the API
 
 - Interactive documentation: http://localhost:5000/swagger
-- Products: http://localhost:5000/api/products
-- Categories: http://localhost:5000/api/categories
-- Cat breed fixtures: http://localhost:5000/api/cat-breeds
+- Products: http://localhost:5000/api/v1/products
+- Products v1.1: http://localhost:5000/api/v1.1/products
+- Products v2.0: http://localhost:5000/api/v2.0/products
+- Categories: http://localhost:5000/api/v1/categories
+- Cat breed fixtures: http://localhost:5000/api/v1/cat-breeds
 - WireMock mappings: http://localhost:9091/__admin/mappings
 - OpenAPI document: http://localhost:5000/openapi/v1.json
 - Aspire dashboard: http://localhost:15888 (use the authenticated login link
@@ -68,24 +70,59 @@ WireMock's admin endpoint is also local development tooling; do not expose it pu
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/api/products` | All products |
-| GET | `/api/products/1` | Product with ID 1, or HTTP 404 if not found |
-| GET | `/api/categories` | All categories |
-| GET | `/api/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
+| GET | `/api/v1/products` | All products |
+| GET | `/api/v1/products/1` | Product with ID 1, or HTTP 404 if not found |
+| POST | `/api/v1/products` | Creates a product (`name`, `price`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
+| PUT | `/api/v1/products/1` | Replaces product 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
+| DELETE | `/api/v1/products/1` | Deletes product 1; HTTP 204, or 404 if not found |
+| GET | `/api/v1.1/products` | All products, API version 1.1 |
+| GET | `/api/v1.1/products/1` | Product with ID 1, API version 1.1 |
+| GET | `/api/v2.0/products` | All products, API version 2.0 |
+| GET | `/api/v2.0/products/1` | Product with ID 1, API version 2.0 |
+| GET | `/api/v1/categories` | All categories |
+| GET | `/api/v1/categories/1` | Category with ID 1, or HTTP 404 if not found |
+| POST | `/api/v1/categories` | Creates a category (`name`); HTTP 201 with `Location`, or 400 if invalid |
+| PUT | `/api/v1/categories/1` | Replaces category 1; HTTP 200, 400 if invalid, or 404 if not found |
+| DELETE | `/api/v1/categories/1` | Deletes category 1; HTTP 204, or 404 if not found |
+| GET | `/api/v2/categories` | All categories, API version 2 (`displayName`) |
+| GET | `/api/v2/categories/1` | Category with ID 1, API version 2 |
+| POST | `/api/v2/categories` | Creates a category (`displayName`), API version 2 |
+| PUT | `/api/v2/categories/1` | Replaces category 1, API version 2 |
+| DELETE | `/api/v2/categories/1` | Deletes category 1, API version 2 |
+| GET | `/api/v1/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
 
 ```sh
-curl http://localhost:5000/api/products
-curl http://localhost:5000/api/products/1
-curl http://localhost:5000/api/categories
-curl http://localhost:5000/api/cat-breeds
+curl http://localhost:5000/api/v1/products
+curl http://localhost:5000/api/v1/products/1
+curl http://localhost:5000/api/v1.1/products
+curl http://localhost:5000/api/v1.1/products/1
+curl http://localhost:5000/api/v2.0/products
+curl http://localhost:5000/api/v2.0/products/1
+curl http://localhost:5000/api/v1/categories
+curl http://localhost:5000/api/v1/cat-breeds
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Products and categories are read from PostgreSQL through the business and data
+Products and categories are stored in PostgreSQL through the business and data
 projects. The initial migration seeds the example products and categories.
+Product names are unique case-insensitively (for example, `Notebook` and
+`NOTEBOOK` conflict). PostgreSQL enforces this for both creation and updates,
+including concurrent requests; duplicate names return HTTP 409 Problem Details.
+Updating a product without changing its name is allowed.
+Products include `createdBy` and `changedBy` in responses. On POST, both are
+set from the authenticated token's email claim; on PUT, only `changedBy` is
+updated and `createdBy` is preserved. These values cannot be supplied through
+the request body. Product POST/PUT return HTTP 403 if an authenticated token
+has no non-empty email claim (and HTTP 401 if not authenticated).
+The `ProductAuditEmails` migration adds the PostgreSQL columns `created_by`
+and `changed_by`. Legacy products retain null audit values until updated;
+updating them sets `changedBy` but leaves their unknown `createdBy` null.
+The `UniqueProductNames` migration must be applied before using this rule.
+If existing rows have duplicate names ignoring case, resolve those duplicates
+before applying the migration; no existing products are automatically deleted or renamed.
 Example requests are also available in [DotnetRestApi.rest](DotnetRestApi.rest),
 included under Solution Items. With the VS Code REST Client extension installed,
 select **Send Request** above a request to execute it. Set `baseUrl` to
@@ -105,7 +142,7 @@ unchanged and no real Cat API key is required:
 dotnet run --project src/DotnetRestApi.AppHost
 ```
 
-`GET /api/cat-breeds` still goes through the business service and external HTTP
+`GET /api/v1/cat-breeds` still goes through the business service and external HTTP
 client. Aspire injects `http://localhost:9091/v1/` and the dummy key
 `wiremock-dev-key`, overriding any real key in API configuration. The mock has no
 proxy or recording configuration and cannot fall back to the live provider.
@@ -150,7 +187,7 @@ without credentials, query parameters, or fragments are accepted outside the
 development loopback mock exception. Keep real keys out of tracked settings;
 use user secrets or environment configuration instead.
 
-`GET /api/cat-breeds` calls `ICatBreedService` in the business project, which calls
+`GET /api/v1/cat-breeds` calls `ICatBreedService` in the business project, which calls
 `ITheCatApiClient` in the external project. External responses are mapped into
 business models and then API response models; the HTTP response fields remain
 unchanged.
@@ -173,7 +210,7 @@ or request example files.
 To return to mocked calls, set `TheCatApi__UseWireMock` to `true` and restart.
 Production never creates the WireMock resource, even when this setting is true.
 
-Call http://localhost:5000/api/cat-breeds or use the REST examples. The outbound
+Call http://localhost:5000/api/v1/cat-breeds or use the REST examples. The outbound
 HTTP timeout is 30 seconds per page, and caller cancellation is forwarded.
 Without a configured key this endpoint returns HTTP 503, while existing endpoints
 still work. Upstream HTTP/network or invalid JSON responses return HTTP 502;
@@ -330,7 +367,7 @@ use `Host=localhost`. Use credentials that match your database.
 To enable cat breed calls in the API container, set `TheCatApi__ApiKey` in the
 host environment and add `--env TheCatApi__ApiKey` to the `podman run` command.
 
-The API is available at http://localhost:8080/api/products and the OpenAPI
+The API is available at http://localhost:8080/api/v1/products and the OpenAPI
 document at http://localhost:8080/openapi/v1.json.
 Interactive documentation is available at http://localhost:8080/swagger.
 

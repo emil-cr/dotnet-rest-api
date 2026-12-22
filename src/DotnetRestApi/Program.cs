@@ -1,5 +1,15 @@
+using System.ComponentModel;
+using System.Reflection;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpLogging;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.OpenApi;
+using org.company.api.Authorization;
 using org.company.api.Endpoints;
+using org.company.api.Endpoints.v1;
+using org.company.api.Endpoints.v2;
+using org.company.api.Middleware;
 using org.company.business;
 using Scalar.AspNetCore;
 
@@ -20,7 +30,98 @@ public static class Program
                 | HttpLoggingFields.Duration;
             options.CombineLogs = true;
         });
-        builder.Services.AddOpenApi();
+        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+            .AddJwtBearer(options =>
+            {
+                options.Authority = builder.Configuration["Authentication:Authority"];
+                options.Audience = builder.Configuration["Authentication:Audience"];
+                options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            });
+        builder.Services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+            .AddProductWritePolicy();
+        builder.Services.AddValidation();
+        builder.Services.AddProblemDetails();
+        builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
+        builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+        builder.Services.AddOpenApi(options =>
+        {
+            options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Components ??= new OpenApiComponents();
+                document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+                document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+                {
+                    Type = SecuritySchemeType.Http,
+                    Scheme = "bearer",
+                    BearerFormat = "JWT"
+                };
+                document.Security =
+                [
+                    new OpenApiSecurityRequirement
+                    {
+                        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+                    }
+                ];
+                return Task.CompletedTask;
+            });
+
+            options.CreateSchemaReferenceId = typeInfo =>
+            {
+                var defaultReferenceId =
+                    Microsoft.AspNetCore.OpenApi.OpenApiOptions.CreateDefaultSchemaReferenceId(typeInfo);
+                if (defaultReferenceId is null)
+                {
+                    return null;
+                }
+
+                var fullName = typeInfo.Type.FullName;
+                if (fullName is null)
+                {
+                    return defaultReferenceId;
+                }
+
+                var genericArgumentsStart = fullName.IndexOf('[');
+                if (genericArgumentsStart >= 0)
+                {
+                    fullName = fullName[..genericArgumentsStart];
+                }
+
+                fullName = fullName.Replace('+', '.');
+                return new string(fullName
+                    .Select(character => char.IsLetterOrDigit(character) || character is '.' or '_' or '-'
+                        ? character
+                        : '_')
+                    .ToArray());
+            };
+
+            options.AddSchemaTransformer((schema, context, _) =>
+            {
+                var typeDescription = context.JsonTypeInfo.Type
+                    .GetCustomAttribute<DescriptionAttribute>()?.Description;
+                if (typeDescription is not null)
+                {
+                    schema.Description = typeDescription;
+                }
+
+                foreach (var property in context.JsonTypeInfo.Properties)
+                {
+                    var propertyDescription = property.AttributeProvider?
+                        .GetCustomAttributes(typeof(DescriptionAttribute), inherit: true)
+                        .OfType<DescriptionAttribute>()
+                        .FirstOrDefault()?.Description;
+
+                    if (propertyDescription is not null
+                        && schema.Properties is not null
+                        && schema.Properties.TryGetValue(property.Name, out var propertySchema))
+                    {
+                        propertySchema.Description = propertyDescription;
+                    }
+                }
+
+                return Task.CompletedTask;
+            });
+        });
         builder.Services.AddCatBreedServices(builder.Configuration, allowLocalHttp: builder.Environment.IsDevelopment());
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
@@ -34,14 +135,26 @@ public static class Program
         }
 
         app.UseHttpLogging();
+        app.UseExceptionHandler();
+        app.UseAuthentication();
+        app.UseAuthorization();
 
-        app.MapOpenApi();
-        app.MapScalarApiReference(options => options.WithTitle("Products and Categories API"));
+        app.MapHealth();
+        app.MapOpenApi().AllowAnonymous();
+        app.MapScalarApiReference(options => options.WithTitle("Products and Categories API")).AllowAnonymous();
         app.MapGet("/swagger", () => TypedResults.Redirect("/scalar/v1"))
-            .ExcludeFromDescription();
-        app.MapProducts();
-        app.MapCategories();
-        app.MapCatBreeds();
+            .ExcludeFromDescription()
+            .AllowAnonymous();
+
+        var apiV1 = app.MapGroup("/api/v1")
+            .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
+        apiV1.MapCategories();
+        apiV1.MapProducts();
+        apiV1.MapCatBreeds();
+
+        var apiV2 = app.MapGroup("/api/v2")
+            .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
+        apiV2.MapCategoriesV2();
 
         await app.RunAsync();
     }

@@ -19,7 +19,14 @@ public static class Program
             .WithDataVolume("dotnet-rest-api-postgres-data");
         var database = postgres.AddDatabase("catalog", "dotnet_rest_api");
 
+        var keycloak = builder.AddKeycloak("keycloak", 8080)
+            .WithDataVolume("dotnet-rest-api-keycloak-data")
+            .WithRealmImport("Keycloak");
+
         var api = builder.AddProject<Projects.DotnetRestApi>("api")
+            .WithEnvironment("Authentication__Authority", ReferenceExpression.Create($"{keycloak.GetEndpoint("http")}/realms/catalog"))
+            .WithEnvironment("Authentication__Audience", "catalog-api")
+            .WaitFor(keycloak)
             .WithHttpEndpoint(port: 5000, name: "http")
             .WithReference(database, connectionName: "Postgres")
             .WaitFor(database)

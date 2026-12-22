@@ -8,9 +8,9 @@ namespace org.company.api.Endpoints;
 
 public static class CatBreedEndpoints
 {
-    public static void MapCatBreeds(this WebApplication app)
+    public static void MapCatBreeds(this RouteGroupBuilder app)
     {
-        app.MapGet("/api/cat-breeds", GetAllAsync)
+        app.MapGet("/cat-breeds", GetAllAsync)
             .WithTags("Cat Breeds")
             .WithName("GetCatBreeds")
             .WithSummary("Get all cat breeds from The Cat API.")

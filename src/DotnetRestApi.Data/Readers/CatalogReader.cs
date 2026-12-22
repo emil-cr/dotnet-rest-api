@@ -34,4 +34,13 @@ public sealed class CatalogReader(CatalogDbContext context, ILogger<CatalogReade
         logger.LogDebug("PostgreSQL returned {CategoryCount} categories", categories.Count);
         return categories;
     }
+
+    public async Task<CategoryEntity?> GetCategoryByIdAsync(int id, CancellationToken cancellationToken)
+    {
+        logger.LogDebug("Querying category {CategoryId} from PostgreSQL", id);
+        var category = await context.Categories.AsNoTracking()
+            .SingleOrDefaultAsync(category => category.Id == id, cancellationToken);
+        logger.LogDebug("PostgreSQL category lookup for {CategoryId} completed with Found={Found}", id, category is not null);
+        return category;
+    }
 }
