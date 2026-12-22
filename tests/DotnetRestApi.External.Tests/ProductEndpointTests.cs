@@ -56,8 +56,6 @@ public sealed class ProductEndpointTests
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapGroup("/api/v1").MapProducts();
-        app.MapGroup("/api/v1.1").MapProductsV11();
-        app.MapGroup("/api/v2.0").MapProductsV2();
         return app;
     }
 
