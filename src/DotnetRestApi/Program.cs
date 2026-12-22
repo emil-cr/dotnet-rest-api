@@ -151,6 +151,7 @@ public static class Program
         apiV1.MapCategories();
         apiV1.MapProducts();
         apiV1.MapProjects();
+        apiV1.MapSprints();
         apiV1.MapCatBreeds();
 
         var apiV2 = app.MapGroup("/api/v2")

@@ -1,6 +1,6 @@
 # dotnet-rest-api
 
-A .NET 10 REST API with Products, Categories, and Projects, EF Core PostgreSQL persistence,
+A .NET 10 REST API with Products, Categories, Projects, and Sprints, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman. Local cat breed calls use WireMock.Net by default.
 The API also supports a non-root container image.
@@ -55,6 +55,7 @@ and run it instead of launching the API project directly.
 - Products v2.0: http://localhost:5000/api/v2.0/products
 - Categories: http://localhost:5000/api/v1/categories
 - Projects: http://localhost:5000/api/v1/projects
+- Sprints: http://localhost:5000/api/v1/sprints
 - Cat breed fixtures: http://localhost:5000/api/v1/cat-breeds
 - WireMock mappings: http://localhost:9091/__admin/mappings
 - OpenAPI document: http://localhost:5000/openapi/v1.json
@@ -94,7 +95,12 @@ WireMock's admin endpoint is also local development tooling; do not expose it pu
 | GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
 | PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
-| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, or 404 if not found |
+| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints |
+| GET | `/api/v1/sprints` | All sprints |
+| GET | `/api/v1/sprints/1` | Sprint with ID 1, or HTTP 404 if not found |
+| POST | `/api/v1/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
+| PUT | `/api/v1/sprints/1` | Replaces sprint 1; HTTP 200, 400 if invalid, 404 if the sprint or project does not exist, or 409 for a duplicate name |
+| DELETE | `/api/v1/sprints/1` | Deletes sprint 1; HTTP 204, or 404 if not found |
 | GET | `/api/v1/cat-breeds` | WireMock breed fixtures locally, or real cat breeds when configured |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
@@ -112,7 +118,7 @@ curl http://localhost:5000/api/v1/cat-breeds
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Products, categories, and projects are stored in PostgreSQL through the business and data
+Products, categories, projects, and sprints are stored in PostgreSQL through the business and data
 projects. The initial migration seeds the example products and categories.
 Product names are unique case-insensitively (for example, `Notebook` and
 `NOTEBOOK` conflict). PostgreSQL enforces this for both creation and updates,
@@ -125,6 +131,12 @@ operate on the same projects and require authentication. V1 uses `displayName`,
 while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
 The timestamp is immutable; projects that existed before the
 `AddProjectCreatedAt` migration receive the migration time instead.
+Sprints are available only in v1 and require authentication. POST and PUT accept
+`name`, `startDate`, `endDate`, `state`, and `projectId`. Dates use `YYYY-MM-DD`;
+the end date cannot precede the start date. State must be `New`, `Active`, or
+`Closed`. Names are required, limited to 200 characters, and unique
+case-insensitively within each project. Project deletion returns HTTP 409 while
+the project has sprints. Apply the `AddSprints` migration before using sprints.
 Products include `createdBy` and `changedBy` in responses. On POST, both are
 set from the authenticated token's email claim; on PUT, only `changedBy` is
 updated and `createdBy` is preserved. These values cannot be supplied through

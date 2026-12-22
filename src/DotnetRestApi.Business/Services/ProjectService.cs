@@ -55,9 +55,16 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
 
     public async Task DeleteAsync(int id, CancellationToken cancellationToken)
     {
-        if (!await repository.DeleteProjectAsync(id, cancellationToken))
+        try
         {
-            throw new NotFoundException("Project", id);
+            if (!await repository.DeleteProjectAsync(id, cancellationToken))
+            {
+                throw new NotFoundException("Project", id);
+            }
+        }
+        catch (ProjectHasSprintsException exception)
+        {
+            throw new ConflictException("A project with sprints cannot be deleted.", exception);
         }
 
         logger.LogInformation("Deleted project {ProjectId}", id);
