@@ -7,12 +7,25 @@ using org.company.data.Repositories;
 
 namespace org.company.business.Services;
 
-public sealed class SprintService(ISprintRepository repository, ILogger<SprintService> logger) : ISprintService
+public sealed class SprintService(
+    ISprintRepository repository,
+    IProjectRepository projectRepository,
+    ILogger<SprintService> logger) : ISprintService
 {
     public async Task<IReadOnlyList<Sprint>> GetAllAsync(CancellationToken cancellationToken)
     {
         var sprints = await repository.GetSprintsAsync(cancellationToken);
         logger.LogInformation("Retrieved {SprintCount} sprints", sprints.Count);
+        return sprints.Select(ToModel).ToArray();
+    }
+
+    public async Task<IReadOnlyList<Sprint>> GetByProjectIdAsync(int projectId, CancellationToken cancellationToken)
+    {
+        _ = await projectRepository.GetProjectByIdAsync(projectId, cancellationToken)
+            ?? throw new NotFoundException("Project", projectId);
+
+        var sprints = await repository.GetSprintsByProjectIdAsync(projectId, cancellationToken);
+        logger.LogInformation("Retrieved {SprintCount} sprints for project {ProjectId}", sprints.Count, projectId);
         return sprints.Select(ToModel).ToArray();
     }
 

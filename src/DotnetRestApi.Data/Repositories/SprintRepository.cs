@@ -15,6 +15,16 @@ public sealed class SprintRepository(CatalogDbContext context, ILogger<SprintRep
         return sprints;
     }
 
+    public async Task<IReadOnlyList<SprintEntity>> GetSprintsByProjectIdAsync(int projectId, CancellationToken cancellationToken)
+    {
+        var sprints = await context.Sprints.AsNoTracking()
+            .Where(sprint => sprint.ProjectId == projectId)
+            .OrderBy(sprint => sprint.Id)
+            .ToListAsync(cancellationToken);
+        logger.LogDebug("PostgreSQL returned {SprintCount} sprints for project {ProjectId}", sprints.Count, projectId);
+        return sprints;
+    }
+
     public async Task<SprintEntity?> GetSprintByIdAsync(int id, CancellationToken cancellationToken)
     {
         var sprint = await context.Sprints.AsNoTracking().SingleOrDefaultAsync(sprint => sprint.Id == id, cancellationToken);

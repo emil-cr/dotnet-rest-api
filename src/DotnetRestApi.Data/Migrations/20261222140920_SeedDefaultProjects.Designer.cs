@@ -12,8 +12,8 @@ using org.company.data;
 namespace org.company.data.Migrations
 {
     [DbContext(typeof(CatalogDbContext))]
-    [Migration("20261222133657_InitialCreate")]
-    partial class InitialCreate
+    [Migration("20261222140920_SeedDefaultProjects")]
+    partial class SeedDefaultProjects
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)

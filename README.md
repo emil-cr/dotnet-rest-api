@@ -7,6 +7,42 @@ The API also supports a non-root container image.
 
 ## Run Locally
 
+### Podman Compose
+
+For local development with Podman Compose, set a PostgreSQL password containing
+only letters and numbers, then build and start the API, database, and development
+Keycloak realm:
+
+```powershell
+$env:POSTGRES_PASSWORD = Read-Host "Local PostgreSQL password"
+podman build -t dotnet-rest-api-api .
+podman compose -p dotnet-rest-api up -d --no-build
+```
+
+The API is available at http://localhost:8080/swagger and Keycloak at
+http://localhost:8081/admin/. The local admin credentials default to `admin` /
+`admin` and can be set using `KEYCLOAK_ADMIN_USERNAME` and
+`KEYCLOAK_ADMIN_PASSWORD` before first startup. Set `API_PORT` or
+`KEYCLOAK_PORT` before starting if those ports are occupied.
+PostgreSQL is accessible to the API on the Compose network;
+its data persists in the `postgres-data` volume. Use the same password on later
+starts: changing the environment variable does not update an existing database.
+The API applies EF migrations on startup after PostgreSQL and Keycloak are ready.
+
+The imported `projects-api` realm and its credentials are for local use only.
+In `DotnetRestApi.rest`, send the token request first and enter the
+`projects-api` client secret when prompted; the secret is not stored in the
+request file. The client secret is available in the Keycloak admin console
+under Clients > projects-api > Credentials.
+Keycloak data is not persisted when the container is removed; recreating it
+reimports the realm and removes changes made through the admin console. Compose
+binds published ports to localhost and is not a production configuration.
+
+Run `podman compose -p dotnet-rest-api down` to stop the services without deleting
+PostgreSQL data.
+
+### Aspire with Podman
+
 Requires the .NET 10 SDK and Podman. Docker Desktop is not required.
 On Windows, initialize a Podman machine once if you do not already have one:
 
@@ -68,6 +104,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
 | PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
 | DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints |
+| GET | `/api/v1/projects/1/sprints` | Sprints for project 1; an empty list if it has no sprints, or HTTP 404 if the project does not exist |
 | GET | `/api/v1/sprints` | All sprints |
 | GET | `/api/v1/sprints/1` | Sprint with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
@@ -94,6 +131,22 @@ the end date cannot precede the start date. State must be `New`, `Active`, or
 `Closed`. Names are required, limited to 200 characters, and unique
 case-insensitively within each project. Project deletion returns HTTP 409 while
 the project has sprints.
+
+### Get sprints for a project
+
+Use the authenticated v1 endpoint `GET /api/v1/projects/{projectId}/sprints`
+to retrieve only that project's sprints, ordered by sprint ID. For example,
+with Podman Compose and a valid access token:
+
+```sh
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  http://localhost:8080/api/v1/projects/2/sprints
+```
+
+Replace `2` with the project ID. An existing project with no sprints returns
+HTTP 200 and `[]`; a nonexistent project returns HTTP 404. This endpoint is not
+available in v2.
+
 Example requests are also available in [DotnetRestApi.rest](DotnetRestApi.rest),
 included under Solution Items. With the VS Code REST Client extension installed,
 select **Send Request** above a request to execute it. Set `baseUrl` to
@@ -149,7 +202,7 @@ with each class, interface, or record in its own file.
 - `Entities/`: database entities, separate from business and API models.
 - `CatalogDbContext.cs`: table mappings.
 - `Repositories/`: resource-specific reads and writes; reads use no tracking.
-- `Migrations/`: the initial migration and EF Core model snapshot.
+- `Migrations/`: separate project and sprint migrations with designer files, and the EF Core model snapshot.
 
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
@@ -190,16 +243,27 @@ dotnet run --project src/DotnetRestApi --urls http://localhost:5000
 ```
 
 The PostgreSQL role must be able to create the database, or the database must
-already exist with schema creation permissions. The initial migration creates
-the projects and sprints tables. Migrations are
+already exist with schema creation permissions. The `CreateProjects` migration
+creates the projects table, followed by `CreateSprints` for the sprints table.
+The `SeedDefaultProjects` migration adds `Default project` and
+`Dot net rest api project`, using each name as its description. It leaves
+existing projects with matching names unchanged, and rollback retains the
+projects to avoid deleting existing or edited data.
+The `SeedBeerSprints` migration adds 11 consecutive two-week sprints to
+`Dot net rest api project`, starting November 3, 2026; the last ends April 5,
+2027. It sets their states using PostgreSQL's current date when the migration
+runs. States do not update automatically afterward. The migration fails if the
+project is missing or a sprint name already exists in it. Rolling back the seed
+migration retains the sprints, so they must be resolved before reapplying it.
+Migrations are
 applied explicitly in this manual workflow and in Production. The AppHost opts
 into automatic application with `Database__ApplyMigrations=true`, and the API
 honors that flag only in Development. Production ignores the flag. Use a reviewed
 migration script or explicit EF deployment step for production databases.
 
 **Migration reset:** This baseline replaces the previous migration history and
-requires an empty database. Existing databases and the AppHost's persistent
-PostgreSQL volume are not reset automatically; attempting to apply the baseline
+requires an empty database. Existing databases and the AppHost and Compose persistent
+PostgreSQL volumes are not reset automatically; attempting to apply the baseline
 to the old schema will fail. Back up any project and sprint data you need, then
 replace the old database with an empty one before applying the baseline. Resetting
 the database deletes all its data. A data-preserving upgrade requires a separately
