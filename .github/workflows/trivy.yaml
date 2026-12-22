@@ -1,0 +1,67 @@
+name: Trivy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan container image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore dependencies with lock files
+        run: dotnet restore DotnetRestApi.slnx --use-lock-file
+
+      - name: Scan repository
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: table
+          exit-code: '0'
+          
+      - name: Build container image
+        run: docker build --pull --tag projects-api:trivy .
+
+      - name: Scan container image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: projects-api:trivy
+          scanners: vuln
+          format: json
+          output: trivy-results.json
+
+      - name: Publish scan summary
+        run: |
+          trivy convert --format table --scanners vuln trivy-results.json
+          jq -r '
+            def cell: (. // "-") | tostring | gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|");
+            "## Trivy image vulnerability scan\n",
+            "| Target | Package | Vulnerability | Severity | Installed | Fixed |",
+            "| --- | --- | --- | --- | --- | --- |",
+            (
+              [.Results[]? as $result | $result.Vulnerabilities[]? |
+                [$result.Target, .PkgName, .VulnerabilityID, .Severity, .InstalledVersion, .FixedVersion] |
+                map(cell) | "| " + join(" | ") + " |"
+              ] |
+              if length == 0 then "| No vulnerabilities found | | | | | |" else .[] end
+            )
+          ' trivy-results.json >> "$GITHUB_STEP_SUMMARY"

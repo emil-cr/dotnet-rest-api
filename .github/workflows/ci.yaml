@@ -1,4 +1,4 @@
-name: CI
+name: Build, run tests and create docker image
 
 on:
   push:
