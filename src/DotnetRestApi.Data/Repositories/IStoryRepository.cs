@@ -4,9 +4,10 @@ namespace org.company.data.Repositories;
 
 public interface IStoryRepository
 {
-    Task<IReadOnlyList<StoryEntity>> GetStoriesAsync(CancellationToken cancellationToken);
-    Task<StoryEntity?> GetStoryByIdAsync(int id, CancellationToken cancellationToken);
+    Task<IReadOnlyList<StoryEntity>> GetStoriesAsync(int projectId, CancellationToken cancellationToken);
+    Task<StoryEntity?> GetStoryByIdAsync(int projectId, int id, CancellationToken cancellationToken);
     Task<StoryEntity> AddStoryAsync(StoryEntity story, CancellationToken cancellationToken);
-    Task<StoryEntity?> UpdateStoryAsync(int id, StoryEntity story, CancellationToken cancellationToken);
-    Task<bool> DeleteStoryAsync(int id, CancellationToken cancellationToken);
+    Task<StoryEntity?> UpdateStoryAsync(int projectId, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken);
+    Task<bool> UpdateStoryStatusAsync(int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken);
+    Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken);
 }

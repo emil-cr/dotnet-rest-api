@@ -18,14 +18,8 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
         return projects;
     }
 
-    public async Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken)
-    {
-        logger.LogDebug("Querying project {ProjectId} from PostgreSQL", id);
-        var project = await context.Projects.AsNoTracking()
-            .SingleOrDefaultAsync(project => project.Id == id, cancellationToken);
-        logger.LogDebug("PostgreSQL project lookup for {ProjectId} completed with Found={Found}", id, project is not null);
-        return project;
-    }
+    public async Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
+        await context.Projects.AsNoTracking().SingleOrDefaultAsync(project => project.Key == key, cancellationToken);
 
     public async Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken)
     {
@@ -36,9 +30,9 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
         return project;
     }
 
-    public async Task<ProjectEntity?> UpdateProjectAsync(int id, string name, string description, CancellationToken cancellationToken)
+    public async Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken)
     {
-        var project = await context.Projects.SingleOrDefaultAsync(project => project.Id == id, cancellationToken);
+        var project = await context.Projects.SingleOrDefaultAsync(project => project.Key == key, cancellationToken);
         if (project is null)
         {
             return null;
@@ -47,17 +41,17 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
         project.Name = name;
         project.Description = description;
         await SaveProjectChangesAsync(cancellationToken);
-        logger.LogDebug("Updated project {ProjectId} in PostgreSQL", id);
+        logger.LogDebug("Updated project {ProjectId} in PostgreSQL", project.Id);
         return project;
     }
 
-    public async Task<bool> DeleteProjectAsync(int id, CancellationToken cancellationToken)
+    public async Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken)
     {
         try
         {
-            var deleted = await context.Projects.Where(project => project.Id == id)
+            var deleted = await context.Projects.Where(project => project.Key == key)
                 .ExecuteDeleteAsync(cancellationToken);
-            logger.LogDebug("PostgreSQL project delete for {ProjectId} removed {RowCount} rows", id, deleted);
+            logger.LogDebug("PostgreSQL project delete for {ProjectKey} removed {RowCount} rows", key, deleted);
             return deleted > 0;
         }
         catch (PostgresException exception) when (

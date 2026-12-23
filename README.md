@@ -43,7 +43,7 @@ starts: changing the environment variable does not update an existing database.
 The API applies EF migrations on startup after PostgreSQL and Keycloak are ready.
 
 The imported `projects-api` realm and its credentials are for local use only.
-In `DotnetRestApi.rest`, send the token request first and enter the
+In each REST request file, send the token request first and enter the
 `projects-api` client secret when prompted; the secret is not stored in the
 request file. The client secret is available in the Keycloak admin console
 under Clients > projects-api > Credentials.
@@ -140,7 +140,7 @@ and run it instead of launching the API project directly.
 - Interactive documentation: http://localhost:5000/swagger
 - Projects: http://localhost:5000/api/v1/projects
 - Sprints: http://localhost:5000/api/v1/sprints
-- Stories: http://localhost:5000/api/v1/stories
+- Stories: `http://localhost:5000/api/v1/projects/{project-key}/stories`
 - OpenAPI document: http://localhost:5000/openapi/v1.json
 - Aspire dashboard: http://localhost:15888 (use the authenticated login link
 	printed by the AppHost if prompted).
@@ -155,21 +155,22 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | Method | Path | Response |
 | --- | --- | --- |
 | GET | `/api/v1/projects`, `/api/v2/projects` | All projects |
-| GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
+| GET | `/api/v1/projects/{project-key}`, `/api/v2/projects/{project-key}` | Project with the given key, or HTTP 404 if not found |
 | POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, `description`, and `key`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name or key |
-| PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
-| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints or stories |
-| GET | `/api/v1/projects/1/sprints` | Sprints for project 1; an empty list if it has no sprints, or HTTP 404 if the project does not exist |
+| PUT | `/api/v1/projects/{project-key}`, `/api/v2/projects/{project-key}` | Replaces the project; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
+| DELETE | `/api/v1/projects/{project-key}`, `/api/v2/projects/{project-key}` | Deletes the project; HTTP 204, 404 if not found, or 409 if it has sprints or stories |
+| GET | `/api/v1/projects/{project-key}/sprints` | Sprints for the project; an empty list if it has no sprints, or HTTP 404 if the project does not exist |
 | GET | `/api/v1/sprints` | All sprints |
 | GET | `/api/v1/sprints/1` | Sprint with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
 | PUT | `/api/v1/sprints/1` | Replaces sprint 1; HTTP 200, 400 if invalid, 404 if the sprint or project does not exist, or 409 for a duplicate name or moving a sprint with stories |
 | DELETE | `/api/v1/sprints/1` | Deletes sprint 1; HTTP 204, 404 if not found, or 409 if it has stories |
-| GET | `/api/v1/stories` | All stories, ordered by ID |
-| GET | `/api/v1/stories/1` | Story with ID 1, or HTTP 404 if not found |
-| POST | `/api/v1/stories` | Creates a story; HTTP 201 with `Location`, 400 if invalid, or 404 if the project does not exist |
-| PUT | `/api/v1/stories/1` | Replaces story 1; HTTP 200, 400 if invalid, or 404 if the story or project does not exist |
-| DELETE | `/api/v1/stories/1` | Deletes story 1; HTTP 204, or 404 if not found |
+| GET | `/api/v1/projects/{project-key}/stories` | The project's stories, ordered by ID, or HTTP 404 if the project does not exist |
+| GET | `/api/v1/projects/{project-key}/stories/1` | Story 1 in the project, or HTTP 404 if the project or story does not exist |
+| POST | `/api/v1/projects/{project-key}/stories` | Creates a story in the project; HTTP 201 with `Location`, 400 if invalid, or 404 if the project does not exist |
+| PUT | `/api/v1/projects/{project-key}/stories/1` | Replaces story 1 in the project; HTTP 200, 400 if invalid, or 404 if the project or story does not exist |
+| PATCH | `/api/v1/projects/{project-key}/stories/1/status` | Changes the story status; HTTP 200, 400 if invalid, 404 if not found, or 409 if the transition is not allowed or conflicts with another update |
+| DELETE | `/api/v1/projects/{project-key}/stories/1` | Deletes story 1 in the project; HTTP 204, or 404 if the project or story does not exist |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/metrics` | Anonymous Prometheus-format OpenTelemetry metrics |
 | GET | `/scalar/v1` | Interactive API documentation |
@@ -185,7 +186,8 @@ both the name and description are required. PostgreSQL enforces name uniqueness.
 Both API versions operate on the same projects and require authentication.
 Create requests require a unique `key` of exactly five uppercase letters;
 PostgreSQL generates the ID. Both appear in project responses and remain
-unchanged on updates. The project-key migration assigns random keys to existing
+unchanged on updates. Project item URLs use the case-sensitive key, not the ID;
+creation responses include a key-based `Location`. The project-key migration assigns random keys to existing
 projects; rolling it back removes those keys. V1 uses `displayName`,
 while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
 The timestamp is immutable.
@@ -195,37 +197,51 @@ the end date cannot precede the start date. State must be `New`, `Active`, or
 `Closed`. Names are required, limited to 200 characters, and unique
 case-insensitively within each project.
 
-Stories are available only in v1 and require authentication. POST and PUT accept
-`name` (required, maximum 200 characters), `description` (required but may be
-empty), `status`, `projectId`, optional `sprintId`, and optional `storyPoints`.
-Status defaults to `New` when omitted and must be `New`, `In preparation`,
-`Development`, `Test`, `Completed`, or `Closed`. Story points are optional; when
+Stories are available only in v1 and require authentication. POST accepts
+`name`, `description` (required but may be empty), and optional `storyPoints`.
+New stories have status `New` and no sprint. PUT replaces only `name`,
+`description`, and `storyPoints`; status and sprint remain unchanged.
+The project is selected by its key in the URL, not
+the request body, and a story cannot be moved to another project. The API adds
+`{project-key}: ` to the beginning of the name unless it is already present; the
+complete name, including this prefix, must not exceed 200 characters.
+Story points are optional; when
 provided they must be `1`, `2`, `3`, `5`, `8`, `13`, or `20`. The project must
-exist; if a sprint is supplied, it must exist and belong to that project,
-otherwise the API returns HTTP 400.
-PUT replaces all fields; omitted optional fields become null and an omitted
-status defaults to `New`.
+exist. A story belonging to a different project returns HTTP 404.
+PUT requires a name and description; omitted story points become null.
+PATCH `/api/v1/projects/{project-key}/stories/{id}/status` accepts
+`{"status":"In preparation"}`. Allowed transitions are `New` -> `In preparation`
+-> `Development` -> `Test` -> `Completed`. All other transitions, including
+transitions from `Completed` or `Closed`, return HTTP 409.
+Statuses are represented by an enum internally and remain text in the API and database.
+
+The `PrefixStoryNames` migration adds the prefix to existing stories. It fails
+without changing data if any resulting name would exceed 200 characters. Its
+rollback retains the names because previously existing prefixes and later edits
+cannot be distinguished.
 
 A project with sprints or stories cannot be deleted. A sprint with stories
 cannot be deleted or moved to another project. These operations return HTTP 409.
 
 ### Get sprints for a project
 
-Use the authenticated v1 endpoint `GET /api/v1/projects/{projectId}/sprints`
+Use the authenticated v1 endpoint `GET /api/v1/projects/{project-key}/sprints`
 to retrieve only that project's sprints, ordered by sprint ID. For example,
 with Podman Compose and a valid access token:
 
 ```sh
 curl -H "Authorization: Bearer $ACCESS_TOKEN" \
-  http://localhost:8080/api/v1/projects/2/sprints
+  http://localhost:8080/api/v1/projects/ABCDE/sprints
 ```
 
-Replace `2` with the project ID. An existing project with no sprints returns
+Replace `ABCDE` with the project key. An existing project with no sprints returns
 HTTP 200 and `[]`; a nonexistent project returns HTTP 404. This endpoint is not
 available in v2.
 
-Example requests are also available in [DotnetRestApi.rest](DotnetRestApi.rest),
-included under Solution Items. With the VS Code REST Client extension installed,
+Example requests are available in [DotnetRestApi.rest](DotnetRestApi.rest),
+[DotnetRestApi_Projects.rest](DotnetRestApi_Projects.rest), and
+[DotnetRestApi_Stories.rest](DotnetRestApi_Stories.rest), included under Solution
+Items. With the VS Code REST Client extension installed,
 select **Send Request** above a request to execute it. Set `baseUrl` to
 `http://localhost:8080` when running the API in a container.
 

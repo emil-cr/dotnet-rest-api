@@ -4,9 +4,10 @@ namespace org.company.business.Services;
 
 public interface IStoryService
 {
-    Task<IReadOnlyList<Story>> GetAllAsync(CancellationToken cancellationToken);
-    Task<Story> GetByIdAsync(int id, CancellationToken cancellationToken);
-    Task<Story> CreateAsync(string name, string description, string status, int projectId, int? sprintId, int? storyPoints, CancellationToken cancellationToken);
-    Task<Story> UpdateAsync(int id, string name, string description, string status, int projectId, int? sprintId, int? storyPoints, CancellationToken cancellationToken);
-    Task DeleteAsync(int id, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Story>> GetAllAsync(string projectKey, CancellationToken cancellationToken);
+    Task<Story> GetByIdAsync(string projectKey, int id, CancellationToken cancellationToken);
+    Task<Story> CreateAsync(string projectKey, string name, string description, int? storyPoints, CancellationToken cancellationToken);
+    Task<Story> UpdateAsync(string projectKey, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken);
+    Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken);
+    Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken);
 }

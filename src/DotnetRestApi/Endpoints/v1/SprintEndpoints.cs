@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using org.company.api.Endpoints.v1.Models;
 using org.company.business.Services;
 using BusinessSprint = org.company.business.Models.Sprint;
@@ -9,9 +10,13 @@ public static class SprintEndpoints
 {
     public static void MapSprints(this RouteGroupBuilder app)
     {
-        app.MapGet("/projects/{projectId:int}/sprints", async (
-            int projectId, ISprintService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok((await service.GetByProjectIdAsync(projectId, cancellationToken)).Select(ToResponse).ToArray()))
+        app.MapGet("/projects/{project-key}/sprints", async (
+            [FromRoute(Name = "project-key")] string projectKey, HttpContext context, ISprintService service, CancellationToken cancellationToken) =>
+        {
+            var (projectId, sprints) = await service.GetByProjectKeyAsync(projectKey, cancellationToken);
+            context.Items[MetricsConfiguration.ProjectIdItemKey] = projectId;
+            return TypedResults.Ok(sprints.Select(ToResponse).ToArray());
+        })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "list_by_project", IncludeProjectId: true))
             .WithTags("Sprints")
             .WithName("GetProjectSprintsV1")

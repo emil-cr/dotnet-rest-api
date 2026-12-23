@@ -1,0 +1,48 @@
+@baseUrl = http://localhost:8080
+@keycloakUrl = http://localhost:8081
+@project-key = CDVOS
+@accessToken = {{generateToken.response.body.$.access_token}}
+
+# Run this request first. The alice/alice credentials are for local development only.
+
+### Generate a Keycloak access token
+# @name generateToken
+# @prompt password Client secret for the projects-api Keycloak client
+POST {{keycloakUrl}}/realms/projects-api/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=projects-api&client_secret={{password}}&username=alice&password=alice
+
+### Get stories for a project (set project-key above)
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/stories
+Authorization: Bearer {{accessToken}}
+
+### Create a story (requires the project key above)
+# @name createStory
+POST {{baseUrl}}/api/v1/projects/{{project-key}}/stories
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Example story", "description": "Story details", "storyPoints": 3 }
+
+### Get the created story
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+
+### Update the created story
+PUT {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Example story", "description": "Updated details", "storyPoints": 5 }
+
+### Move the created story to In preparation
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/status
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "status": "In preparation" }
+
+### Delete the created story
+DELETE {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}

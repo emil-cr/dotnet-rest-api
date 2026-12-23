@@ -8,15 +8,16 @@ namespace org.company.data.Repositories;
 
 public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepository> logger) : IStoryRepository
 {
-    public async Task<IReadOnlyList<StoryEntity>> GetStoriesAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<StoryEntity>> GetStoriesAsync(int projectId, CancellationToken cancellationToken)
     {
-        var stories = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToListAsync(cancellationToken);
+        var stories = await context.Stories.AsNoTracking().Where(story => story.ProjectId == projectId)
+            .OrderBy(story => story.Id).ToListAsync(cancellationToken);
         logger.LogDebug("PostgreSQL returned {StoryCount} stories", stories.Count);
         return stories;
     }
 
-    public async Task<StoryEntity?> GetStoryByIdAsync(int id, CancellationToken cancellationToken) =>
-        await context.Stories.AsNoTracking().SingleOrDefaultAsync(story => story.Id == id, cancellationToken);
+    public async Task<StoryEntity?> GetStoryByIdAsync(int projectId, int id, CancellationToken cancellationToken) =>
+        await context.Stories.AsNoTracking().SingleOrDefaultAsync(story => story.ProjectId == projectId && story.Id == id, cancellationToken);
 
     public async Task<StoryEntity> AddStoryAsync(StoryEntity story, CancellationToken cancellationToken)
     {
@@ -25,26 +26,30 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
         return story;
     }
 
-    public async Task<StoryEntity?> UpdateStoryAsync(int id, StoryEntity story, CancellationToken cancellationToken)
+    public async Task<StoryEntity?> UpdateStoryAsync(
+        int projectId, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken)
     {
-        var existing = await context.Stories.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        var existing = await context.Stories.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == id, cancellationToken);
         if (existing is null)
         {
             return null;
         }
 
-        existing.Name = story.Name;
-        existing.Description = story.Description;
-        existing.Status = story.Status;
-        existing.ProjectId = story.ProjectId;
-        existing.SprintId = story.SprintId;
-        existing.StoryPoints = story.StoryPoints;
+        existing.Name = name;
+        existing.Description = description;
+        existing.StoryPoints = storyPoints;
         await SaveStoryAsync(existing.ProjectId, cancellationToken);
         return existing;
     }
 
-    public async Task<bool> DeleteStoryAsync(int id, CancellationToken cancellationToken) =>
-        await context.Stories.Where(story => story.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+    public async Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) =>
+        await context.Stories.Where(story => story.ProjectId == projectId && story.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
+
+    public async Task<bool> UpdateStoryStatusAsync(
+        int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken) =>
+        await context.Stories
+            .Where(story => story.ProjectId == projectId && story.Id == id && story.Status == expectedStatus)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, status), cancellationToken) > 0;
 
     private async Task SaveStoryAsync(int projectId, CancellationToken cancellationToken)
     {

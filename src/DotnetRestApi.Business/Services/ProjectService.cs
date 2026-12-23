@@ -16,11 +16,11 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
         return projects.Select(ToModel).ToArray();
     }
 
-    public async Task<Project> GetByIdAsync(int id, CancellationToken cancellationToken)
+    public async Task<Project> GetByKeyAsync(string key, CancellationToken cancellationToken)
     {
-        var project = await repository.GetProjectByIdAsync(id, cancellationToken)
-            ?? throw new NotFoundException("Project", id);
-        logger.LogInformation("Retrieved project {ProjectId}", id);
+        var project = await repository.GetProjectByKeyAsync(key, cancellationToken)
+            ?? throw new NotFoundException("Project", key);
+        logger.LogInformation("Retrieved project {ProjectId}", project.Id);
         return ToModel(project);
     }
 
@@ -42,13 +42,13 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
         }
     }
 
-    public async Task<Project> UpdateAsync(int id, string name, string description, CancellationToken cancellationToken)
+    public async Task<Project> UpdateAsync(string key, string name, string description, CancellationToken cancellationToken)
     {
         try
         {
-            var project = await repository.UpdateProjectAsync(id, name, description, cancellationToken)
-                ?? throw new NotFoundException("Project", id);
-            logger.LogInformation("Updated project {ProjectId}", id);
+            var project = await repository.UpdateProjectAsync(key, name, description, cancellationToken)
+                ?? throw new NotFoundException("Project", key);
+            logger.LogInformation("Updated project {ProjectId}", project.Id);
             return ToModel(project);
         }
         catch (DuplicateProjectNameException exception)
@@ -57,13 +57,13 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
         }
     }
 
-    public async Task DeleteAsync(int id, CancellationToken cancellationToken)
+    public async Task DeleteAsync(string key, CancellationToken cancellationToken)
     {
         try
         {
-            if (!await repository.DeleteProjectAsync(id, cancellationToken))
+            if (!await repository.DeleteProjectAsync(key, cancellationToken))
             {
-                throw new NotFoundException("Project", id);
+                throw new NotFoundException("Project", key);
             }
         }
         catch (ProjectHasSprintsException exception)
@@ -75,7 +75,7 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
             throw new ConflictException("A project with stories cannot be deleted.", exception);
         }
 
-        logger.LogInformation("Deleted project {ProjectId}", id);
+        logger.LogInformation("Deleted project {ProjectKey}", key);
     }
 
     private static Project ToModel(ProjectEntity project) =>

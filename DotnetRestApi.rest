@@ -1,5 +1,6 @@
 @baseUrl = http://localhost:8080
 @keycloakUrl = http://localhost:8081
+@project-key = CDVOS
 @accessToken = {{generateToken.response.body.$.access_token}}
 
 # Run this request first. The alice/alice credentials are for local development only.
@@ -12,49 +13,6 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=password&client_id=projects-api&client_secret={{password}}&username=alice&password=alice
 
-### Get all projects
-GET {{baseUrl}}/api/v1/projects
-Authorization: Bearer {{accessToken}}
-
-### Create a project
-POST {{baseUrl}}/api/v1/projects
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ 
-    "displayName": "VOS", 
-    "description": "Vehicle operation service", 
-    "key": "CDVOS" 
-}
-
-### Get project by ID
-GET {{baseUrl}}/api/v1/projects/5
-Authorization: Bearer {{accessToken}}
-
-
-### Get all projects
-GET {{baseUrl}}/api/v2/projects
-Authorization: Bearer {{accessToken}}
-
-### Create a project
-POST {{baseUrl}}/api/v2/projects
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ 
-    "name": "Api Project", 
-    "description": "Api project", 
-    "key": "APIPR" 
-}
-
-### Get project by ID
-GET {{baseUrl}}/api/v2/projects/6
-Authorization: Bearer {{accessToken}}
-
-### Delete project by ID
-DELETE {{baseUrl}}/api/v2/projects/6
-Authorization: Bearer {{accessToken}}
-
 ### Get all sprints
 GET {{baseUrl}}/api/v1/sprints
 Authorization: Bearer {{accessToken}}
@@ -63,9 +21,9 @@ Authorization: Bearer {{accessToken}}
 GET {{baseUrl}}/api/v1/sprints/1
 Authorization: Bearer {{accessToken}}
 
-### Get sprints by project ID
+### Get sprints by project key
 # Returns 404 if the project does not exist.
-GET {{baseUrl}}/api/v1/projects/2/sprints
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints
 Authorization: Bearer {{accessToken}}
 
 ### Create a sprint (requires project 1)
@@ -74,33 +32,6 @@ Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
 { "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14", "state": "New", "projectId": 1 }
-
-### Get all stories
-GET {{baseUrl}}/api/v1/stories
-Authorization: Bearer {{accessToken}}
-
-### Create a story (requires project 1)
-# @name createStory
-POST {{baseUrl}}/api/v1/stories
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "Example story", "description": "Story details", "projectId": 1, "storyPoints": 3 }
-
-### Get the created story
-GET {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
-Authorization: Bearer {{accessToken}}
-
-### Update the created story
-PUT {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "name": "Example story", "description": "Updated details", "status": "In preparation", "projectId": 1, "storyPoints": 5 }
-
-### Delete the created story
-DELETE {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
-Authorization: Bearer {{accessToken}}
 
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json

@@ -5,6 +5,7 @@ using Npgsql;
 using org.company.business.Exceptions;
 using org.company.business.Services;
 using org.company.data;
+using org.company.data.Entities;
 using org.company.data.Repositories;
 using Xunit;
 
@@ -12,6 +13,32 @@ namespace org.company.tests;
 
 public sealed class StoryRepositoryTests
 {
+    [Theory]
+    [InlineData(StoryStatus.New, "New")]
+    [InlineData(StoryStatus.InPreparation, "In preparation")]
+    [InlineData(StoryStatus.Development, "Development")]
+    [InlineData(StoryStatus.Test, "Test")]
+    [InlineData(StoryStatus.Completed, "Completed")]
+    [InlineData(StoryStatus.Closed, "Closed")]
+    public void StoryStatusConverterPreservesDatabaseValues(StoryStatus status, string value)
+    {
+        using var context = CreateContext(CreateDatabaseError("unused", PostgresErrorCodes.CheckViolation));
+        var property = context.Model.FindEntityType(typeof(StoryEntity))!.FindProperty(nameof(StoryEntity.Status))!;
+        var converter = property.GetTypeMapping().Converter!;
+        Assert.Equal(value, converter.ConvertToProvider(status));
+        Assert.Equal(status, converter.ConvertFromProvider(value));
+    }
+
+    [Fact]
+    public void StoryStatusConverterRejectsUnknownValues()
+    {
+        using var context = CreateContext(CreateDatabaseError("unused", PostgresErrorCodes.CheckViolation));
+        var property = context.Model.FindEntityType(typeof(StoryEntity))!.FindProperty(nameof(StoryEntity.Status))!;
+        var converter = property.GetTypeMapping().Converter!;
+        Assert.Throws<InvalidOperationException>(() => converter.ConvertFromProvider("InPreparation"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => converter.ConvertToProvider((StoryStatus)100));
+    }
+
     [Theory]
     [InlineData(CatalogDbContext.StoryProjectForeignKey, typeof(NotFoundException))]
     [InlineData(CatalogDbContext.StorySprintForeignKey, typeof(InvalidStorySprintException))]
@@ -22,7 +49,7 @@ public sealed class StoryRepositoryTests
         var service = CreateService(context);
 
         var exception = await Record.ExceptionAsync(() =>
-            service.CreateAsync("Story", "", "New", 42, 3, null, CancellationToken.None));
+            service.CreateAsync("ABCDE", "Story", "", null, CancellationToken.None));
 
         Assert.IsType(expectedType, exception);
     }
@@ -36,7 +63,7 @@ public sealed class StoryRepositoryTests
         await using var context = CreateContext(error);
 
         var exception = await Assert.ThrowsAsync<DbUpdateException>(() =>
-            CreateService(context).CreateAsync("Story", "", "New", 42, 3, null, CancellationToken.None));
+            CreateService(context).CreateAsync("ABCDE", "Story", "", null, CancellationToken.None));
 
         Assert.Same(error, exception);
     }
@@ -52,7 +79,18 @@ public sealed class StoryRepositoryTests
             .Options);
 
     private static StoryService CreateService(CatalogDbContext context) =>
-        new(new StoryRepository(context, NullLogger<StoryRepository>.Instance), NullLogger<StoryService>.Instance);
+        new(new StoryRepository(context, NullLogger<StoryRepository>.Instance), new ProjectLookup(), NullLogger<StoryService>.Instance);
+
+    private sealed class ProjectLookup : IProjectRepository
+    {
+        public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult<ProjectEntity?>(new ProjectEntity { Id = 42, Key = key, Name = "Project", Description = "" });
+
+        public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
 
     private sealed class FailingSaveChangesInterceptor(DbUpdateException exception) : SaveChangesInterceptor
     {
