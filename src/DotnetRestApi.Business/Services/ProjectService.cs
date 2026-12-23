@@ -66,6 +66,10 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
         {
             throw new ConflictException("A project with sprints cannot be deleted.", exception);
         }
+        catch (ProjectHasStoriesException exception)
+        {
+            throw new ConflictException("A project with stories cannot be deleted.", exception);
+        }
 
         logger.LogInformation("Deleted project {ProjectId}", id);
     }

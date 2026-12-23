@@ -8,9 +8,12 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     public const string ProjectNameUniqueIndex = "IX_Projects_NormalizedName";
     public const string SprintNameUniqueIndex = "IX_Sprints_ProjectId_NormalizedName";
     public const string SprintProjectForeignKey = "FK_Sprints_Projects_ProjectId";
+    public const string StoryProjectForeignKey = "fk_stories_project";
+    public const string StorySprintForeignKey = "fk_stories_sprint";
 
     public DbSet<ProjectEntity> Projects => Set<ProjectEntity>();
     public DbSet<SprintEntity> Sprints => Set<SprintEntity>();
+    public DbSet<StoryEntity> Stories => Set<StoryEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,6 +34,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
             table.HasCheckConstraint("CK_Sprints_Dates", "\"EndDate\" >= \"StartDate\"");
         });
         sprints.HasKey(sprint => sprint.Id);
+        sprints.HasAlternateKey(sprint => new { sprint.Id, sprint.ProjectId });
         sprints.Property(sprint => sprint.Name).HasMaxLength(200).IsRequired();
         sprints.Property(sprint => sprint.State).HasMaxLength(6).IsRequired();
         sprints.Property<string>("NormalizedName")
@@ -40,6 +44,30 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         sprints.HasOne<ProjectEntity>().WithMany()
             .HasForeignKey(sprint => sprint.ProjectId)
             .HasConstraintName(SprintProjectForeignKey)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        var stories = modelBuilder.Entity<StoryEntity>();
+        stories.ToTable("stories", table =>
+        {
+            table.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Development', 'Test', 'Completed', 'Closed')");
+            table.HasCheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
+        });
+        stories.HasKey(story => story.Id);
+        stories.Property(story => story.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+        stories.Property(story => story.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
+        stories.Property(story => story.Description).HasColumnName("description").IsRequired();
+        stories.Property(story => story.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("New").IsRequired();
+        stories.Property(story => story.ProjectId).HasColumnName("project_id");
+        stories.Property(story => story.SprintId).HasColumnName("sprint_id");
+        stories.Property(story => story.StoryPoints).HasColumnName("story_points");
+        stories.HasOne<ProjectEntity>().WithMany()
+            .HasForeignKey(story => story.ProjectId)
+            .HasConstraintName(StoryProjectForeignKey)
+            .OnDelete(DeleteBehavior.Restrict);
+        stories.HasOne<SprintEntity>().WithMany()
+            .HasForeignKey(story => new { story.SprintId, story.ProjectId })
+            .HasPrincipalKey(sprint => new { sprint.Id, sprint.ProjectId })
+            .HasConstraintName(StorySprintForeignKey)
             .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -48,6 +48,33 @@ Content-Type: application/json
 
 { "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14", "state": "New", "projectId": 1 }
 
+### Get all stories
+GET {{baseUrl}}/api/v1/stories
+Authorization: Bearer {{accessToken}}
+
+### Create a story (requires project 1)
+# @name createStory
+POST {{baseUrl}}/api/v1/stories
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Example story", "description": "Story details", "projectId": 1, "storyPoints": 3 }
+
+### Get the created story
+GET {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+
+### Update the created story
+PUT {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Example story", "description": "Updated details", "status": "In preparation", "projectId": 1, "storyPoints": 5 }
+
+### Delete the created story
+DELETE {{baseUrl}}/api/v1/stories/{{createStory.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json
 

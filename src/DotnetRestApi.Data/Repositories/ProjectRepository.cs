@@ -66,6 +66,12 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
         {
             throw new ProjectHasSprintsException(exception);
         }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
+            && exception.ConstraintName == CatalogDbContext.StoryProjectForeignKey)
+        {
+            throw new ProjectHasStoriesException(exception);
+        }
     }
 
     private async Task SaveProjectChangesAsync(CancellationToken cancellationToken)

@@ -54,7 +54,7 @@ public static class SprintEndpoints
                 id, request.Name, request.StartDate, request.EndDate, request.State, request.ProjectId, cancellationToken))))
             .WithName("UpdateSprintV1")
             .WithSummary("Update a sprint.")
-            .WithDescription("Replaces the sprint's name, dates, state, and project.")
+            .WithDescription("Replaces the sprint's name, dates, state, and project. A sprint with stories cannot be moved to another project.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -66,7 +66,8 @@ public static class SprintEndpoints
         })
             .WithName("DeleteSprintV1")
             .WithSummary("Delete a sprint.")
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 
     private static Sprint ToResponse(BusinessSprint sprint) =>

@@ -42,6 +42,7 @@ public static class Program
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+        builder.Services.AddExceptionHandler<InvalidStorySprintExceptionHandler>();
         builder.Services.AddOpenApi(options =>
         {
             options.AddDocumentTransformer((document, _, _) =>
@@ -138,7 +139,7 @@ public static class Program
 
         app.MapHealth();
         app.MapOpenApi().AllowAnonymous();
-        app.MapScalarApiReference(options => options.WithTitle("Projects and Sprints API")).AllowAnonymous();
+        app.MapScalarApiReference(options => options.WithTitle("Projects, Sprints and Stories API")).AllowAnonymous();
         app.MapGet("/swagger", () => TypedResults.Redirect("/scalar/v1"))
             .ExcludeFromDescription()
             .AllowAnonymous();
@@ -147,6 +148,7 @@ public static class Program
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));
         apiV1.MapProjects();
         apiV1.MapSprints();
+        apiV1.MapStories();
 
         var apiV2 = app.MapGroup("/api/v2")
             .WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status401Unauthorized, typeof(void)));

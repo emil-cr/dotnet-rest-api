@@ -36,6 +36,7 @@ public sealed class ProjectEndpointTests
 
         Assert.IsType<ProjectService>(scope.ServiceProvider.GetRequiredService<IProjectService>());
         Assert.IsType<SprintService>(scope.ServiceProvider.GetRequiredService<ISprintService>());
+        Assert.IsType<StoryService>(scope.ServiceProvider.GetRequiredService<IStoryService>());
     }
 
     [Theory]
