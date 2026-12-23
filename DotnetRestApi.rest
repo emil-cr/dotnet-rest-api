@@ -16,17 +16,44 @@ grant_type=password&client_id=projects-api&client_secret={{password}}&username=a
 GET {{baseUrl}}/api/v1/projects
 Authorization: Bearer {{accessToken}}
 
-
-### Get project by ID
-GET {{baseUrl}}/api/v2/projects/1
-Authorization: Bearer {{accessToken}}
-
-### Create a project (ID is generated)
+### Create a project
 POST {{baseUrl}}/api/v1/projects
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "displayName": "Example", "description": "Example project", "key": "EXMPL" }
+{ 
+    "displayName": "VOS", 
+    "description": "Vehicle operation service", 
+    "key": "CDVOS" 
+}
+
+### Get project by ID
+GET {{baseUrl}}/api/v1/projects/5
+Authorization: Bearer {{accessToken}}
+
+
+### Get all projects
+GET {{baseUrl}}/api/v2/projects
+Authorization: Bearer {{accessToken}}
+
+### Create a project
+POST {{baseUrl}}/api/v2/projects
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ 
+    "name": "Api Project", 
+    "description": "Api project", 
+    "key": "APIPR" 
+}
+
+### Get project by ID
+GET {{baseUrl}}/api/v2/projects/6
+Authorization: Bearer {{accessToken}}
+
+### Delete project by ID
+DELETE {{baseUrl}}/api/v2/projects/6
+Authorization: Bearer {{accessToken}}
 
 ### Get all sprints
 GET {{baseUrl}}/api/v1/sprints
