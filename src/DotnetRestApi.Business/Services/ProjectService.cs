@@ -24,17 +24,21 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
         return ToModel(project);
     }
 
-    public async Task<Project> CreateAsync(string name, string description, CancellationToken cancellationToken)
+    public async Task<Project> CreateAsync(string name, string description, string key, CancellationToken cancellationToken)
     {
         try
         {
-            var project = await repository.AddProjectAsync(name, description, cancellationToken);
+            var project = await repository.AddProjectAsync(name, description, key, cancellationToken);
             logger.LogInformation("Created project {ProjectId}", project.Id);
             return ToModel(project);
         }
         catch (DuplicateProjectNameException exception)
         {
             throw new ConflictException("A project with the same name already exists.", exception);
+        }
+        catch (DuplicateProjectKeyException exception)
+        {
+            throw new ConflictException("A project with the same key already exists.", exception);
         }
     }
 
@@ -75,5 +79,5 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
     }
 
     private static Project ToModel(ProjectEntity project) =>
-        new(project.Id, project.Name, project.Description, project.CreatedAt);
+        new(project.Id, project.Key, project.Name, project.Description, project.CreatedAt);
 }

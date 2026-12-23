@@ -21,12 +21,12 @@ Authorization: Bearer {{accessToken}}
 GET {{baseUrl}}/api/v2/projects/1
 Authorization: Bearer {{accessToken}}
 
-### Create a project
+### Create a project (ID is generated)
 POST {{baseUrl}}/api/v1/projects
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "displayName": "Example", "description": "Example project" }
+{ "displayName": "Example", "description": "Example project", "key": "EXMPL" }
 
 ### Get all sprints
 GET {{baseUrl}}/api/v1/sprints

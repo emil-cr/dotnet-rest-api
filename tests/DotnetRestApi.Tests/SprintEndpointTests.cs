@@ -345,9 +345,9 @@ public sealed class SprintEndpointTests
         public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken) =>
             Task.FromResult<ProjectEntity?>(id is 1 or 2
-                ? new ProjectEntity { Id = id, Name = $"Project {id}", Description = "" }
+                ? new ProjectEntity { Id = id, Key = "ABCDE", Name = $"Project {id}", Description = "" }
                 : null);
-        public Task<ProjectEntity> AddProjectAsync(string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ProjectEntity?> UpdateProjectAsync(int id, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
