@@ -141,11 +141,56 @@ public sealed class StoryEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/stories/1", new { name = "Story", description = "", projectId = 999 })).StatusCode);
     }
 
-    private static WebApplication CreateApplication()
+    [Fact]
+    public async Task StoryMetricsTrackRequestsDurationsAndSuccessfulChanges()
+    {
+        await using var app = CreateApplication(includeMetrics: true);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/stories")).StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/stories")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/stories",
+            new { name = "Story", description = "", projectId = 1, storyPoints = 4 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/stories",
+            new { name = "Private story", description = "", projectId = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/stories/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/stories/1",
+            new { name = "Updated", description = "", projectId = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/stories/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/stories/1")).StatusCode);
+
+        var metrics = await client.GetStringAsync("/metrics");
+        var lines = metrics.Split('\n');
+        MetricAssertions.HasValue(lines, "stories_api_requests_total", "1",
+            "api_version=\"v1\"", "story_operation=\"list\"", "http_response_status_code=\"401\"");
+        MetricAssertions.HasValue(lines, "stories_api_requests_total", "1",
+            "story_operation=\"create\"", "http_response_status_code=\"400\"");
+        MetricAssertions.HasValue(lines, "stories_api_requests_total", "1",
+            "story_operation=\"delete\"", "http_response_status_code=\"404\"");
+        MetricAssertions.HasValue(lines, "stories_api_requests_total", "1",
+            "story_operation=\"get\"", "http_response_status_code=\"200\"");
+        MetricAssertions.HasValue(lines, "stories_api_request_duration_seconds_count", "2", "story_operation=\"create\"");
+        MetricAssertions.HasValue(lines, "stories_api_changes_total", "1", "story_operation=\"create\"");
+        MetricAssertions.HasValue(lines, "stories_api_changes_total", "1", "story_operation=\"update\"");
+        MetricAssertions.HasValue(lines, "stories_api_changes_total", "1", "story_operation=\"delete\"");
+        Assert.Contains(lines, line => line.StartsWith("stories_api_request_duration_seconds_bucket{", StringComparison.Ordinal)
+            && line.Contains("story_operation=\"create\"", StringComparison.Ordinal)
+            && line.Contains("le=\"0.1\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.StartsWith("stories_api_", StringComparison.Ordinal)
+            && line.Contains("project_id=", StringComparison.Ordinal));
+        Assert.DoesNotContain("Private story", metrics);
+    }
+
+    private static WebApplication CreateApplication(bool includeMetrics = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Services.AddApiValidation();
+        if (includeMetrics)
+        {
+            builder.Services.AddApiMetrics();
+        }
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<InvalidStorySprintExceptionHandler>();
@@ -156,8 +201,17 @@ public sealed class StoryEndpointTests
         builder.Services.AddScoped<IStoryService, StoryService>();
         var app = builder.Build();
         app.UseExceptionHandler();
+        if (includeMetrics)
+        {
+            app.UseRouting();
+            app.UseApiMetrics();
+        }
         app.UseAuthentication();
         app.UseAuthorization();
+        if (includeMetrics)
+        {
+            app.MapApiMetrics();
+        }
         app.MapGroup("/api/v1").MapStories();
         return app;
     }

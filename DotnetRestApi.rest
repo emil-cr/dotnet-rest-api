@@ -80,3 +80,6 @@ GET {{baseUrl}}/openapi/v1.json
 
 ### Get health
 GET {{baseUrl}}/health
+
+### Get OpenTelemetry metrics
+GET {{baseUrl}}/metrics

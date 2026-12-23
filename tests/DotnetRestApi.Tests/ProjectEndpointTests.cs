@@ -113,6 +113,61 @@ public sealed class ProjectEndpointTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync($"{path}/1", Payload(path, "", "A"))).StatusCode);
     }
 
+    [Fact]
+    public async Task ProjectMetricsTrackOutcomesDurationsAndSuccessfulChanges()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects")).StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/999")).StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, (await client.GetAsync("/api/v1/projects/2147483647")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "", "Details"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v2/projects/1", Payload("/api/v2/projects", "Updated", "Details"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v2/projects/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v2/projects/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v2/projects")).StatusCode);
+
+        var metrics = await client.GetStringAsync("/metrics");
+        var lines = metrics.Split('\n');
+        AssertMetric(lines, "projects_api_requests_total", "v1", "list", "1", "http_response_status_code=\"401\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "list", "1", "http_response_status_code=\"200\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "get", "1", "http_response_status_code=\"404\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "get", "1", "http_response_status_code=\"500\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "create", "1", "http_response_status_code=\"400\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "create", "1", "http_response_status_code=\"201\"");
+        AssertMetric(lines, "projects_api_requests_total", "v1", "create", "1", "http_response_status_code=\"409\"");
+        AssertMetric(lines, "projects_api_requests_total", "v2", "delete", "1", "http_response_status_code=\"404\"");
+        AssertMetric(lines, "projects_api_requests_total", "v2", "list", "1", "http_response_status_code=\"200\"");
+        AssertMetric(lines, "projects_api_request_duration_seconds_count", "v1", "create", "3");
+        AssertMetric(lines, "projects_api_request_duration_seconds_count", "v2", "delete", "2");
+        Assert.Contains(lines, line => line.StartsWith("projects_api_request_duration_seconds_bucket{", StringComparison.Ordinal)
+            && line.Contains("api_version=\"v1\"", StringComparison.Ordinal)
+            && line.Contains("project_operation=\"create\"", StringComparison.Ordinal)
+            && line.Contains("le=\"0.1\"", StringComparison.Ordinal));
+        AssertMetric(lines, "projects_api_changes_total", "v1", "create", "1");
+        AssertMetric(lines, "projects_api_changes_total", "v2", "update", "1");
+        AssertMetric(lines, "projects_api_changes_total", "v2", "delete", "1");
+        Assert.DoesNotContain("Private name", metrics);
+        Assert.DoesNotContain(lines, line => line.StartsWith("projects_api_", StringComparison.Ordinal)
+            && line.Contains("project_id=", StringComparison.Ordinal));
+    }
+
+    private static void AssertMetric(string[] lines, string name, string version, string operation, string value, string? additionalLabel = null)
+    {
+        var line = Assert.Single(lines, item =>
+            item.StartsWith(name + "{", StringComparison.Ordinal)
+            && item.Contains($"api_version=\"{version}\"", StringComparison.Ordinal)
+            && item.Contains($"project_operation=\"{operation}\"", StringComparison.Ordinal)
+            && (additionalLabel is null || item.Contains(additionalLabel, StringComparison.Ordinal)));
+        Assert.EndsWith("} " + value, line.TrimEnd('\r'));
+    }
+
     private static Dictionary<string, string> Payload(string path, string name, string description) =>
         new() { [path.Contains("/v1/") ? "displayName" : "name"] = name, ["description"] = description };
 
@@ -141,6 +196,7 @@ public sealed class ProjectEndpointTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Services.AddApiValidation();
+        builder.Services.AddApiMetrics();
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
@@ -152,8 +208,11 @@ public sealed class ProjectEndpointTests
 
         var app = builder.Build();
         app.UseExceptionHandler();
+        app.UseRouting();
+        app.UseApiMetrics();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.MapApiMetrics();
         app.MapGroup("/api/v1").MapProjects();
         app.MapGroup("/api/v2").MapProjectsV2();
         return app;
@@ -168,7 +227,9 @@ public sealed class ProjectEndpointTests
             Task.FromResult<IReadOnlyList<ProjectEntity>>(projects.Values.ToArray());
 
         public Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken) =>
-            Task.FromResult(projects.GetValueOrDefault(id));
+            id == int.MaxValue
+                ? throw new InvalidOperationException("Simulated repository failure")
+                : Task.FromResult(projects.GetValueOrDefault(id));
 
         public Task<ProjectEntity> AddProjectAsync(string name, string description, CancellationToken cancellationToken)
         {
