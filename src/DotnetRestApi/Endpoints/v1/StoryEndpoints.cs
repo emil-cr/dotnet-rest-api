@@ -14,12 +14,14 @@ public static class StoryEndpoints
 
         endpoints.MapGet("/", async (IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "list"))
             .WithName("GetStoriesV1")
             .WithSummary("Get all stories.")
             .Produces<Story[]>(StatusCodes.Status200OK);
 
         endpoints.MapGet("/{id:int}", async (int id, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.GetByIdAsync(id, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "get"))
             .WithName(getByIdRoute)
             .WithSummary("Get a story by ID.")
             .Produces<Story>(StatusCodes.Status200OK)
@@ -32,6 +34,7 @@ public static class StoryEndpoints
                 request.ProjectId, request.SprintId, request.StoryPoints, cancellationToken);
             return TypedResults.CreatedAtRoute(ToResponse(story), getByIdRoute, new { id = story.Id });
         })
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "create"))
             .WithName("CreateStoryV1")
             .WithSummary("Create a story.")
             .WithDescription("The optional sprint must belong to the project. Status defaults to New.")
@@ -42,6 +45,7 @@ public static class StoryEndpoints
             int id, StoryRequest request, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.UpdateAsync(id, request.Name, request.Description, request.Status,
                 request.ProjectId, request.SprintId, request.StoryPoints, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
             .WithName("UpdateStoryV1")
             .WithSummary("Replace a story.")
             .WithDescription("The optional sprint must belong to the project. Status defaults to New.")
@@ -53,6 +57,7 @@ public static class StoryEndpoints
             await service.DeleteAsync(id, cancellationToken);
             return TypedResults.NoContent();
         })
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "delete"))
             .WithName("DeleteStoryV1")
             .WithSummary("Delete a story.")
             .ProducesProblem(StatusCodes.Status404NotFound);

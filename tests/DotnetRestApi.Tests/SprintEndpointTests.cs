@@ -163,14 +163,80 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Renamed", "Active", 1))).StatusCode);
     }
 
+    [Fact]
+    public async Task SprintMetricsTrackOutcomesAndLabelOnlySuccessfulProjectLookups()
+    {
+        await using var app = CreateApplication(includeMetrics: true);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/123456/sprints")).StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/999/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/1/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/001/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/2/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("", "New", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint", "Active", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
+
+        var lines = (await client.GetStringAsync("/metrics")).Split('\n');
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "api_version=\"v1\"", "sprint_operation=\"list_by_project\"", "http_response_status_code=\"401\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "api_version=\"v1\"", "sprint_operation=\"list_by_project\"", "http_response_status_code=\"404\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "2",
+            "api_version=\"v1\"", "sprint_operation=\"list_by_project\"", "http_response_status_code=\"200\"", "project_id=\"1\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "api_version=\"v1\"", "sprint_operation=\"list_by_project\"", "http_response_status_code=\"200\"", "project_id=\"2\"");
+        MetricAssertions.HasValue(lines, "sprints_api_request_duration_seconds_count", "2",
+            "api_version=\"v1\"", "sprint_operation=\"list_by_project\"", "project_id=\"1\"");
+        var failedDuration = Assert.Single(lines, line =>
+            line.StartsWith("sprints_api_request_duration_seconds_count{", StringComparison.Ordinal)
+            && line.Contains("sprint_operation=\"list_by_project\"", StringComparison.Ordinal)
+            && !line.Contains("project_id=", StringComparison.Ordinal));
+        Assert.EndsWith("} 2", failedDuration.TrimEnd('\r'));
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "sprint_operation=\"list\"", "http_response_status_code=\"200\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "sprint_operation=\"get\"", "http_response_status_code=\"200\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "sprint_operation=\"create\"", "http_response_status_code=\"400\"");
+        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
+            "sprint_operation=\"create\"", "http_response_status_code=\"409\"");
+        MetricAssertions.HasValue(lines, "sprints_api_request_duration_seconds_count", "3", "sprint_operation=\"create\"");
+        MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"create\"");
+        MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"update\"");
+        MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"delete\"");
+        Assert.Contains(lines, line => line.StartsWith("sprints_api_request_duration_seconds_bucket{", StringComparison.Ordinal)
+            && line.Contains("sprint_operation=\"list_by_project\"", StringComparison.Ordinal)
+            && line.Contains("project_id=\"1\"", StringComparison.Ordinal)
+            && line.Contains("le=\"0.1\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.StartsWith("sprints_api_", StringComparison.Ordinal)
+            && line.Contains("project_id=", StringComparison.Ordinal)
+            && (line.Contains("http_response_status_code=\"401\"", StringComparison.Ordinal)
+                || line.Contains("http_response_status_code=\"404\"", StringComparison.Ordinal)
+                || !line.Contains("sprint_operation=\"list_by_project\"", StringComparison.Ordinal)));
+        Assert.DoesNotContain("project_id=\"123456\"", string.Join('\n', lines));
+        Assert.DoesNotContain("project_id=\"999\"", string.Join('\n', lines));
+    }
+
     private static object Payload(string name, string state, int projectId) =>
         new { name, startDate = "2026-12-01", endDate = "2026-12-14", state, projectId };
 
-    private static WebApplication CreateApplication(bool sprintHasStories = false)
+    private static WebApplication CreateApplication(bool sprintHasStories = false, bool includeMetrics = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Services.AddApiValidation();
+        if (includeMetrics)
+        {
+            builder.Services.AddApiMetrics();
+        }
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
@@ -183,8 +249,17 @@ public sealed class SprintEndpointTests
         builder.Services.AddScoped<IProjectService, ProjectService>();
         var app = builder.Build();
         app.UseExceptionHandler();
+        if (includeMetrics)
+        {
+            app.UseRouting();
+            app.UseApiMetrics();
+        }
         app.UseAuthentication();
         app.UseAuthorization();
+        if (includeMetrics)
+        {
+            app.MapApiMetrics();
+        }
         var v1 = app.MapGroup("/api/v1");
         v1.MapSprints();
         v1.MapProjects();

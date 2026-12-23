@@ -1,7 +1,7 @@
 # dotnet-rest-api
 
 A .NET 10 REST API with Projects, Sprints and Stories, EF Core PostgreSQL persistence,
-interactive Scalar documentation, and an Aspire AppHost that starts the API and
+OpenTelemetry metrics, interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman.
 The API also supports a non-root container image.
 
@@ -15,8 +15,8 @@ Stories without a sprint are retained.
 ### Podman Compose
 
 For local development with Podman Compose, set a PostgreSQL password containing
-only letters and numbers, then build and start the API, database, and development
-Keycloak realm:
+only letters and numbers, then build and start the API, database, pgweb,
+development Keycloak realm, and Prometheus:
 
 ```powershell
 $env:POSTGRES_PASSWORD = Read-Host "Local PostgreSQL password"
@@ -24,11 +24,19 @@ podman build -t dotnet-rest-api-api .
 podman compose -p dotnet-rest-api up -d --no-build
 ```
 
-The API is available at http://localhost:8080/swagger and Keycloak at
-http://localhost:8081/admin/. The local admin credentials default to `admin` /
+The API is available at http://localhost:8080/swagger, Prometheus at
+http://localhost:9090, Keycloak at http://localhost:8081/admin/, and pgweb at
+http://localhost:8082/. Pgweb connects to the Compose database automatically
+using `POSTGRES_PASSWORD`. Its UI has no login and can modify database contents;
+its port is bound to localhost for local development. The database password is
+available to users who can inspect the pgweb container.
+If an older Adminer container is still running on port 8082, stop it before
+starting pgweb. The pgweb port can be changed with `PGWEB_PORT`.
+The local admin credentials default to `admin` /
 `admin` and can be set using `KEYCLOAK_ADMIN_USERNAME` and
-`KEYCLOAK_ADMIN_PASSWORD` before first startup. Set `API_PORT` or
-`KEYCLOAK_PORT` before starting if those ports are occupied.
+`KEYCLOAK_ADMIN_PASSWORD` before first startup. Set `API_PORT`,
+`KEYCLOAK_PORT`, `PGWEB_PORT`, or `PROMETHEUS_PORT` before starting if those
+ports are occupied.
 PostgreSQL is accessible to the API on the Compose network;
 its data persists in the `postgres-data` volume. Use the same password on later
 starts: changing the environment variable does not update an existing database.
@@ -44,7 +52,48 @@ reimports the realm and removes changes made through the admin console. Compose
 binds published ports to localhost and is not a production configuration.
 
 Run `podman compose -p dotnet-rest-api down` to stop the services without deleting
-PostgreSQL data.
+the PostgreSQL and Prometheus data volumes.
+
+### Metrics
+
+The API exposes anonymous Prometheus-format metrics at
+http://localhost:8080/metrics (port 5000 when running through Aspire). It
+collects ASP.NET Core request and .NET runtime metrics with OpenTelemetry.
+Compose Prometheus scrapes `api:8080` every 15 seconds and stores its data in
+the `prometheus-data` volume. GC metrics are excluded from Prometheus ingestion
+but remain visible at `/metrics`. Previously stored GC metrics remain until
+their normal retention expires. In the Prometheus UI, check **Status > Targets**
+or query `up{job="dotnet-rest-api"}`; after a request to `/health`, try
+`http_server_request_duration_seconds_count`.
+
+Project CRUD endpoints in v1 and v2, and sprint and story endpoints in v1,
+also expose:
+
+| Metric | Meaning | Labels |
+| --- | --- | --- |
+| `projects_api_requests_total` | Completed requests, including errors and authorization failures | `api_version`, `project_operation`, `http_response_status_code` |
+| `projects_api_request_duration_seconds` | Request-duration histogram, with `_bucket`, `_sum`, and `_count` series | `api_version`, `project_operation` |
+| `projects_api_changes_total` | Successful create, update, and delete requests | `api_version`, `project_operation` |
+| `sprints_api_requests_total` / `stories_api_requests_total` | Completed requests, including errors and authorization failures | `api_version`, `sprint_operation` / `story_operation`, `http_response_status_code` |
+| `sprints_api_request_duration_seconds` / `stories_api_request_duration_seconds` | Request-duration histograms, with `_bucket`, `_sum`, and `_count` series | `api_version`, `sprint_operation` / `story_operation` |
+| `sprints_api_changes_total` / `stories_api_changes_total` | Successful create, update, and delete requests | `api_version`, `sprint_operation` / `story_operation` |
+
+Operations are `list`, `get`, `create`, `update`, or `delete`. These counters
+track requests, not the current number of resources. The nested project-sprints
+endpoint uses the sprint operation `list_by_project`. Its successful responses
+include a `project_id` label on request and duration metrics; failed responses
+do not. No IDs are included for other operations. Project IDs can increase
+metric cardinality and are visible to anyone who can access `/metrics`. For
+example:
+
+```promql
+sum by (api_version, project_operation) (rate(projects_api_requests_total[5m]))
+```
+
+The metrics endpoint and Prometheus UI do not require authentication. Compose
+publishes them only on localhost, but the API's `/metrics` endpoint is available
+wherever the API is reachable. Restrict access when deploying beyond local
+development. The OpenTelemetry Prometheus ASP.NET Core exporter is prerelease.
 
 ### Aspire with Podman
 
@@ -122,6 +171,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | PUT | `/api/v1/stories/1` | Replaces story 1; HTTP 200, 400 if invalid, or 404 if the story or project does not exist |
 | DELETE | `/api/v1/stories/1` | Deletes story 1; HTTP 204, or 404 if not found |
 | GET | `/openapi/v1.json` | OpenAPI document |
+| GET | `/metrics` | Anonymous Prometheus-format OpenTelemetry metrics |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
 

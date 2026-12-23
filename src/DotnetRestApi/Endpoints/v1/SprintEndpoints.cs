@@ -12,6 +12,7 @@ public static class SprintEndpoints
         app.MapGet("/projects/{projectId:int}/sprints", async (
             int projectId, ISprintService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetByProjectIdAsync(projectId, cancellationToken)).Select(ToResponse).ToArray()))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "list_by_project", IncludeProjectId: true))
             .WithTags("Sprints")
             .WithName("GetProjectSprintsV1")
             .WithSummary("Get all sprints for a project.")
@@ -24,12 +25,14 @@ public static class SprintEndpoints
 
         endpoints.MapGet("/", async (ISprintService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "list"))
             .WithName("GetSprintsV1")
             .WithSummary("Get all sprints.")
             .Produces<Sprint[]>(StatusCodes.Status200OK);
 
         endpoints.MapGet("/{id:int}", async (int id, ISprintService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.GetByIdAsync(id, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "get"))
             .WithName(getByIdRoute)
             .WithSummary("Get a sprint by ID.")
             .Produces<Sprint>(StatusCodes.Status200OK)
@@ -41,6 +44,7 @@ public static class SprintEndpoints
             var sprint = await service.CreateAsync(request.Name, request.StartDate, request.EndDate, request.State, request.ProjectId, cancellationToken);
             return TypedResults.CreatedAtRoute(ToResponse(sprint), getByIdRoute, new { id = sprint.Id });
         })
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "create"))
             .WithName("CreateSprintV1")
             .WithSummary("Create a sprint.")
             .WithDescription("Requires an existing project. Names are unique case-insensitively within a project. State must be New, Active, or Closed.")
@@ -52,6 +56,7 @@ public static class SprintEndpoints
             int id, SprintRequest request, ISprintService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.UpdateAsync(
                 id, request.Name, request.StartDate, request.EndDate, request.State, request.ProjectId, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "update"))
             .WithName("UpdateSprintV1")
             .WithSummary("Update a sprint.")
             .WithDescription("Replaces the sprint's name, dates, state, and project. A sprint with stories cannot be moved to another project.")
@@ -64,6 +69,7 @@ public static class SprintEndpoints
             await service.DeleteAsync(id, cancellationToken);
             return TypedResults.NoContent();
         })
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "delete"))
             .WithName("DeleteSprintV1")
             .WithSummary("Delete a sprint.")
             .ProducesProblem(StatusCodes.Status404NotFound)

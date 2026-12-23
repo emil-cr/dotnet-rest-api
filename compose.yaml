@@ -13,6 +13,16 @@ services:
       timeout: 5s
       retries: 20
 
+  pgweb:
+    image: docker.io/sosedoff/pgweb:0.17.0
+    environment:
+      PGWEB_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the local database}@database:5432/dotnet_rest_api?sslmode=disable
+    ports:
+      - "127.0.0.1:${PGWEB_PORT:-8082}:8081"
+    depends_on:
+      database:
+        condition: service_healthy
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     command: ["start-dev", "--import-realm"]
@@ -52,5 +62,17 @@ services:
       keycloak:
         condition: service_healthy
 
+  prometheus:
+    image: docker.io/prom/prometheus:v3.17.0
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      api:
+        condition: service_started
+
 volumes:
   postgres-data:
+  prometheus-data:

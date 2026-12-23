@@ -39,6 +39,7 @@ public static class Program
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddApiValidation();
+        builder.Services.AddApiMetrics();
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
@@ -134,10 +135,13 @@ public static class Program
 
         app.UseHttpLogging();
         app.UseExceptionHandler();
+        app.UseRouting();
+        app.UseApiMetrics();
         app.UseAuthentication();
         app.UseAuthorization();
 
         app.MapHealth();
+        app.MapApiMetrics();
         app.MapOpenApi().AllowAnonymous();
         app.MapScalarApiReference(options => options.WithTitle("Projects, Sprints and Stories API")).AllowAnonymous();
         app.MapGet("/swagger", () => TypedResults.Redirect("/scalar/v1"))
