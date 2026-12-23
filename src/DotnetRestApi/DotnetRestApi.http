@@ -12,5 +12,9 @@ Authorization: Bearer {{accessToken}}
 GET {{baseUrl}}/api/v1/sprints
 Authorization: Bearer {{accessToken}}
 
+### Get all stories
+GET {{baseUrl}}/api/v1/stories
+Authorization: Bearer {{accessToken}}
+
 ### Get the OpenAPI document
 GET {{baseUrl}}/openapi/v1.json

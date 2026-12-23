@@ -136,10 +136,37 @@ public sealed class SprintEndpointTests
         Assert.Contains("A project with sprints cannot be deleted.", await response.Content.ReadAsStringAsync());
     }
 
+    [Theory]
+    [InlineData("/api/v1/projects/2")]
+    [InlineData("/api/v2/projects/2")]
+    public async Task ProjectDeletionReportsStoryConflict(string path)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        using var response = await client.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("A project with stories cannot be deleted.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task SprintWithStoriesCannotBeMovedOrDeleted()
+    {
+        await using var app = CreateApplication(sprintHasStories: true);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint", "New", 2))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Renamed", "Active", 1))).StatusCode);
+    }
+
     private static object Payload(string name, string state, int projectId) =>
         new { name, startDate = "2026-12-01", endDate = "2026-12-14", state, projectId };
 
-    private static WebApplication CreateApplication()
+    private static WebApplication CreateApplication(bool sprintHasStories = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
@@ -150,7 +177,7 @@ public sealed class SprintEndpointTests
         builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
-        builder.Services.AddSingleton<ISprintRepository, SprintStore>();
+        builder.Services.AddSingleton<ISprintRepository>(new SprintStore(sprintHasStories));
         builder.Services.AddSingleton<IProjectRepository, ProjectWithSprintsStore>();
         builder.Services.AddScoped<ISprintService, SprintService>();
         builder.Services.AddScoped<IProjectService, ProjectService>();
@@ -165,7 +192,7 @@ public sealed class SprintEndpointTests
         return app;
     }
 
-    private sealed class SprintStore : ISprintRepository
+    private sealed class SprintStore(bool hasStories) : ISprintRepository
     {
         private readonly Dictionary<int, SprintEntity> sprints = [];
         private int nextId = 1;
@@ -196,6 +223,10 @@ public sealed class SprintEndpointTests
                 return Task.FromResult<SprintEntity?>(null);
             }
 
+            if (hasStories && sprint.ProjectId != projectId)
+            {
+                throw new SprintHasStoriesException(new InvalidOperationException("database detail"));
+            }
             Validate(name, projectId, id);
             sprint.Name = name;
             sprint.StartDate = startDate;
@@ -205,7 +236,14 @@ public sealed class SprintEndpointTests
             return Task.FromResult<SprintEntity?>(sprint);
         }
 
-        public Task<bool> DeleteSprintAsync(int id, CancellationToken cancellationToken) => Task.FromResult(sprints.Remove(id));
+        public Task<bool> DeleteSprintAsync(int id, CancellationToken cancellationToken)
+        {
+            if (hasStories && sprints.ContainsKey(id))
+            {
+                throw new SprintHasStoriesException(new InvalidOperationException("database detail"));
+            }
+            return Task.FromResult(sprints.Remove(id));
+        }
 
         private void Validate(string name, int projectId, int? id)
         {
@@ -225,7 +263,9 @@ public sealed class SprintEndpointTests
     private sealed class ProjectWithSprintsStore : IProjectRepository
     {
         public Task<bool> DeleteProjectAsync(int id, CancellationToken cancellationToken) =>
-            throw new ProjectHasSprintsException(new InvalidOperationException("database detail"));
+            id == 2
+                ? throw new ProjectHasStoriesException(new InvalidOperationException("database detail"))
+                : throw new ProjectHasSprintsException(new InvalidOperationException("database detail"));
 
         public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken) =>

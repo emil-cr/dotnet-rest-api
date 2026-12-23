@@ -1,11 +1,16 @@
 # dotnet-rest-api
 
-A .NET 10 REST API with Projects and Sprints, EF Core PostgreSQL persistence,
+A .NET 10 REST API with Projects, Sprints and Stories, EF Core PostgreSQL persistence,
 interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman.
 The API also supports a non-root container image.
 
 ## Run Locally
+
+**Data warning:** The `SeedSprintStories` migration deletes and replaces all
+stories assigned to sprints. Back up any existing stories before starting
+Compose or the AppHost, which apply migrations automatically in Development.
+Stories without a sprint are retained.
 
 ### Podman Compose
 
@@ -86,6 +91,7 @@ and run it instead of launching the API project directly.
 - Interactive documentation: http://localhost:5000/swagger
 - Projects: http://localhost:5000/api/v1/projects
 - Sprints: http://localhost:5000/api/v1/sprints
+- Stories: http://localhost:5000/api/v1/stories
 - OpenAPI document: http://localhost:5000/openapi/v1.json
 - Aspire dashboard: http://localhost:15888 (use the authenticated login link
 	printed by the AppHost if prompted).
@@ -103,13 +109,18 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
 | PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
-| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints |
+| DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints or stories |
 | GET | `/api/v1/projects/1/sprints` | Sprints for project 1; an empty list if it has no sprints, or HTTP 404 if the project does not exist |
 | GET | `/api/v1/sprints` | All sprints |
 | GET | `/api/v1/sprints/1` | Sprint with ID 1, or HTTP 404 if not found |
 | POST | `/api/v1/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
-| PUT | `/api/v1/sprints/1` | Replaces sprint 1; HTTP 200, 400 if invalid, 404 if the sprint or project does not exist, or 409 for a duplicate name |
-| DELETE | `/api/v1/sprints/1` | Deletes sprint 1; HTTP 204, or 404 if not found |
+| PUT | `/api/v1/sprints/1` | Replaces sprint 1; HTTP 200, 400 if invalid, 404 if the sprint or project does not exist, or 409 for a duplicate name or moving a sprint with stories |
+| DELETE | `/api/v1/sprints/1` | Deletes sprint 1; HTTP 204, 404 if not found, or 409 if it has stories |
+| GET | `/api/v1/stories` | All stories, ordered by ID |
+| GET | `/api/v1/stories/1` | Story with ID 1, or HTTP 404 if not found |
+| POST | `/api/v1/stories` | Creates a story; HTTP 201 with `Location`, 400 if invalid, or 404 if the project does not exist |
+| PUT | `/api/v1/stories/1` | Replaces story 1; HTTP 200, 400 if invalid, or 404 if the story or project does not exist |
+| DELETE | `/api/v1/stories/1` | Deletes story 1; HTTP 204, or 404 if not found |
 | GET | `/openapi/v1.json` | OpenAPI document |
 | GET | `/scalar/v1` | Interactive API documentation |
 | GET | `/swagger` | Redirect to the interactive documentation |
@@ -118,7 +129,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 curl http://localhost:5000/openapi/v1.json
 ```
 
-Projects and sprints are stored in PostgreSQL through the business and data projects.
+Projects, sprints and stories are stored in PostgreSQL through the business and data projects.
 Project names are unique case-insensitively and limited to 200 characters;
 both the name and description are required. PostgreSQL enforces name uniqueness.
 Both API versions
@@ -129,8 +140,21 @@ Sprints are available only in v1 and require authentication. POST and PUT accept
 `name`, `startDate`, `endDate`, `state`, and `projectId`. Dates use `YYYY-MM-DD`;
 the end date cannot precede the start date. State must be `New`, `Active`, or
 `Closed`. Names are required, limited to 200 characters, and unique
-case-insensitively within each project. Project deletion returns HTTP 409 while
-the project has sprints.
+case-insensitively within each project.
+
+Stories are available only in v1 and require authentication. POST and PUT accept
+`name` (required, maximum 200 characters), `description` (required but may be
+empty), `status`, `projectId`, optional `sprintId`, and optional `storyPoints`.
+Status defaults to `New` when omitted and must be `New`, `In preparation`,
+`Development`, `Test`, `Completed`, or `Closed`. Story points are optional; when
+provided they must be `1`, `2`, `3`, `5`, `8`, `13`, or `20`. The project must
+exist; if a sprint is supplied, it must exist and belong to that project,
+otherwise the API returns HTTP 400.
+PUT replaces all fields; omitted optional fields become null and an omitted
+status defaults to `New`.
+
+A project with sprints or stories cannot be deleted. A sprint with stories
+cannot be deleted or moved to another project. These operations return HTTP 409.
 
 ### Get sprints for a project
 
@@ -202,12 +226,12 @@ with each class, interface, or record in its own file.
 - `Entities/`: database entities, separate from business and API models.
 - `CatalogDbContext.cs`: table mappings.
 - `Repositories/`: resource-specific reads and writes; reads use no tracking.
-- `Migrations/`: separate project and sprint migrations with designer files, and the EF Core model snapshot.
+- `Migrations/`: project, sprint, story, and seed migrations with designer files, and the EF Core model snapshot.
 
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
-`tests/DotnetRestApi.Tests` covers the project and sprint endpoints and services.
+`tests/DotnetRestApi.Tests` covers the project, sprint, and story endpoints and services.
 
 Run the tests with `dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj`.
 
@@ -255,6 +279,19 @@ The `SeedBeerSprints` migration adds 11 consecutive two-week sprints to
 runs. States do not update automatically afterward. The migration fails if the
 project is missing or a sprint name already exists in it. Rolling back the seed
 migration retains the sprints, so they must be resolved before reapplying it.
+The `CreateStories` migration adds the stories table and its constraints.
+Rolling it back drops the stories table and deletes its data.
+The story points constraint migration fails if existing stories have values outside
+`1`, `2`, `3`, `5`, `8`, `13`, and `20`. Resolve those values before applying it;
+null remains allowed. The migration does not change story data.
+The `SeedSprintStories` migration replaces all stories assigned to existing
+sprints with six randomly named and described stories per sprint, totaling
+50 points. Stories without a sprint are unchanged. It uses PostgreSQL's current
+date at migration time: past sprints get `Closed`, current sprints get
+`Development`, and future sprints get `New` and `In preparation`. Dates are
+inclusive. Statuses do not advance automatically, and future sprints created
+after the migration are not seeded. Rolling back retains the generated stories
+and cannot restore deleted stories; reapplying replaces sprint stories again.
 Migrations are
 applied explicitly in this manual workflow and in Production. The AppHost opts
 into automatic application with `Database__ApplyMigrations=true`, and the API

@@ -13,6 +13,7 @@ public static class DataRegistration
         services.AddDbContext<CatalogDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<ISprintRepository, SprintRepository>();
+        services.AddScoped<IStoryRepository, StoryRepository>();
 
         return services;
     }

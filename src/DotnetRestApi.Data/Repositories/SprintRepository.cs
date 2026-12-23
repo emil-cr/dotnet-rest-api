@@ -45,27 +45,57 @@ public sealed class SprintRepository(CatalogDbContext context, ILogger<SprintRep
     public async Task<SprintEntity?> UpdateSprintAsync(
         int id, string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken)
     {
-        var sprint = await context.Sprints.SingleOrDefaultAsync(sprint => sprint.Id == id, cancellationToken);
-        if (sprint is null)
+        try
         {
-            return null;
+            var updated = await context.Sprints.Where(sprint => sprint.Id == id)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(sprint => sprint.Name, name)
+                    .SetProperty(sprint => sprint.StartDate, startDate)
+                    .SetProperty(sprint => sprint.EndDate, endDate)
+                    .SetProperty(sprint => sprint.State, state)
+                    .SetProperty(sprint => sprint.ProjectId, projectId), cancellationToken);
+            if (updated == 0)
+            {
+                return null;
+            }
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.UniqueViolation
+            && exception.ConstraintName == CatalogDbContext.SprintNameUniqueIndex)
+        {
+            throw new DuplicateSprintNameException(exception);
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
+            && exception.ConstraintName == CatalogDbContext.SprintProjectForeignKey)
+        {
+            throw new SprintProjectNotFoundException(projectId, exception);
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
+            && exception.ConstraintName == CatalogDbContext.StorySprintForeignKey)
+        {
+            throw new SprintHasStoriesException(exception);
         }
 
-        sprint.Name = name;
-        sprint.StartDate = startDate;
-        sprint.EndDate = endDate;
-        sprint.State = state;
-        sprint.ProjectId = projectId;
-        await SaveSprintChangesAsync(projectId, cancellationToken);
         logger.LogDebug("Updated sprint {SprintId} in PostgreSQL", id);
-        return sprint;
+        return new SprintEntity { Id = id, Name = name, StartDate = startDate, EndDate = endDate, State = state, ProjectId = projectId };
     }
 
     public async Task<bool> DeleteSprintAsync(int id, CancellationToken cancellationToken)
     {
-        var deleted = await context.Sprints.Where(sprint => sprint.Id == id).ExecuteDeleteAsync(cancellationToken);
-        logger.LogDebug("PostgreSQL sprint delete for {SprintId} removed {RowCount} rows", id, deleted);
-        return deleted > 0;
+        try
+        {
+            var deleted = await context.Sprints.Where(sprint => sprint.Id == id).ExecuteDeleteAsync(cancellationToken);
+            logger.LogDebug("PostgreSQL sprint delete for {SprintId} removed {RowCount} rows", id, deleted);
+            return deleted > 0;
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
+            && exception.ConstraintName == CatalogDbContext.StorySprintForeignKey)
+        {
+            throw new SprintHasStoriesException(exception);
+        }
     }
 
     private async Task SaveSprintChangesAsync(int projectId, CancellationToken cancellationToken)

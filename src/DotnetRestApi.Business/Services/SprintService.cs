@@ -74,13 +74,24 @@ public sealed class SprintService(
         {
             throw new NotFoundException("Project", exception.ProjectId);
         }
+        catch (SprintHasStoriesException exception)
+        {
+            throw new ConflictException("A sprint with stories cannot be moved to another project.", exception);
+        }
     }
 
     public async Task DeleteAsync(int id, CancellationToken cancellationToken)
     {
-        if (!await repository.DeleteSprintAsync(id, cancellationToken))
+        try
         {
-            throw new NotFoundException("Sprint", id);
+            if (!await repository.DeleteSprintAsync(id, cancellationToken))
+            {
+                throw new NotFoundException("Sprint", id);
+            }
+        }
+        catch (SprintHasStoriesException exception)
+        {
+            throw new ConflictException("A sprint with stories cannot be deleted.", exception);
         }
 
         logger.LogInformation("Deleted sprint {SprintId}", id);
