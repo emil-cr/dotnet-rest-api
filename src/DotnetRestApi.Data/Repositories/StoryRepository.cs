@@ -42,6 +42,50 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
         return existing;
     }
 
+    public async Task<(StoryEntity? Story, StorySprintAssignmentError Error)> UpdateStorySprintAsync(
+        int projectId, int id, int? sprintId, CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        // Serialize assignment changes with each other and with sprint closure.
+        var stories = await context.Stories.FromSqlInterpolated(
+            $"SELECT * FROM stories WHERE project_id = {projectId} AND id = {id} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        var story = stories.SingleOrDefault();
+        if (story is null)
+        {
+            return (null, StorySprintAssignmentError.StoryNotFound);
+        }
+
+        if (story.SprintId == sprintId)
+        {
+            return (story, StorySprintAssignmentError.None);
+        }
+
+        if (story.SprintId is not null && sprintId is not null)
+        {
+            return (null, StorySprintAssignmentError.AlreadyAssigned);
+        }
+
+        var affectedSprintId = story.SprintId ?? sprintId!.Value;
+        var sprints = await context.Sprints.FromSqlInterpolated(
+            $"SELECT * FROM \"Sprints\" WHERE \"ProjectId\" = {projectId} AND \"Id\" = {affectedSprintId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        var sprint = sprints.SingleOrDefault();
+        if (sprint is null)
+        {
+            return (null, StorySprintAssignmentError.SprintNotFound);
+        }
+        if (sprint.State == SprintState.Closed)
+        {
+            return (null, StorySprintAssignmentError.SprintClosed);
+        }
+
+        story.SprintId = sprintId;
+        await SaveStoryAsync(projectId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (story, StorySprintAssignmentError.None);
+    }
+
     public async Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) =>
         await context.Stories.Where(story => story.ProjectId == projectId && story.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
 

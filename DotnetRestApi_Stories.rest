@@ -43,6 +43,20 @@ Content-Type: application/json
 
 { "status": "In preparation" }
 
+### Assign the created story to sprint 1 in the same project
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/sprint
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "sprintId": 1 }
+
+### Unassign the created story
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/sprint
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "sprintId": null }
+
 ### Delete the created story
 DELETE {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}
 Authorization: Bearer {{accessToken}}

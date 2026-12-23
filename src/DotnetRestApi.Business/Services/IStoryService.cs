@@ -9,5 +9,6 @@ public interface IStoryService
     Task<Story> CreateAsync(string projectKey, string name, string description, int? storyPoints, CancellationToken cancellationToken);
     Task<Story> UpdateAsync(string projectKey, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken);
     Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken);
+    Task<Story> UpdateSprintAsync(string projectKey, int id, int? sprintId, CancellationToken cancellationToken);
     Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken);
 }

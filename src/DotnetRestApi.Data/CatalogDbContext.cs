@@ -40,7 +40,9 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         sprints.HasKey(sprint => sprint.Id);
         sprints.HasAlternateKey(sprint => new { sprint.Id, sprint.ProjectId });
         sprints.Property(sprint => sprint.Name).HasMaxLength(200).IsRequired();
-        sprints.Property(sprint => sprint.State).HasMaxLength(6).IsRequired();
+        sprints.Property(sprint => sprint.State).HasMaxLength(6)
+            .HasConversion(state => SprintStateValues.Format(state), value => SprintStateValues.Parse(value))
+            .IsRequired();
         sprints.Property<string>("NormalizedName")
             .HasComputedColumnSql("lower(\"Name\")", stored: true);
         sprints.HasIndex(nameof(SprintEntity.ProjectId), "NormalizedName")

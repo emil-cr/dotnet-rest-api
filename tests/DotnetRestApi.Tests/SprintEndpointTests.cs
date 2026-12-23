@@ -28,25 +28,32 @@ public sealed class SprintEndpointTests
         using var client = app.GetTestClient();
         client.Authenticate();
 
-        using var created = await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint 1", "New", 1));
+        using var created = await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints",
+            new { name = "Sprint 1", startDate = "2026-12-01", endDate = "2026-12-14", state = "Closed", projectId = 2 });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        Assert.EndsWith("/api/v1/sprints/1", created.Headers.Location?.ToString());
+        Assert.EndsWith("/api/v1/projects/ALPHA/sprints/1", created.Headers.Location?.ToString());
         var sprint = await created.Content.ReadFromJsonAsync<Sprint>();
         Assert.Equal(new Sprint(1, "Sprint 1", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1), sprint);
-        Assert.Equal(sprint, await client.GetFromJsonAsync<Sprint>("/api/v1/sprints/1"));
-        Assert.Equal(sprint, Assert.Single((await client.GetFromJsonAsync<Sprint[]>("/api/v1/sprints"))!));
+        Assert.Equal(sprint, await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"));
+        Assert.Equal(sprint, Assert.Single((await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/ALPHA/sprints"))!));
 
-        using var updated = await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint 1", "Active", 2));
+        using var updated = await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1",
+            new { name = "Renamed", startDate = "2026-12-01", endDate = "2026-12-14", state = "Closed", projectId = 2 });
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
-        Assert.Equal(new Sprint(1, "Sprint 1", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Active", 2),
+        Assert.Equal(new Sprint(1, "Renamed", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1),
             await updated.Content.ReadFromJsonAsync<Sprint>());
-        using var closed = await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint 1", "Closed", 2));
-        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
-        Assert.Equal("Closed", (await closed.Content.ReadFromJsonAsync<Sprint>())?.State);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/BRAVO/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/projects/BRAVO/sprints/1", Payload("Other"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/projects/BRAVO/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1", Payload("Sprint 1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/sprints/1")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint 1", "New", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint"))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v2/sprints")).StatusCode);
     }
@@ -59,14 +66,15 @@ public sealed class SprintEndpointTests
         using var client = app.GetTestClient();
         client.Authenticate();
 
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("SPRINT", "New", 2))).StatusCode);
-        using var duplicate = await client.PostAsJsonAsync("/api/v1/sprints", Payload("SPRINT", "New", 1));
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/BRAVO/sprints", Payload("SPRINT"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Other"))).StatusCode);
+        using var duplicate = await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("SPRINT"));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
         Assert.Contains("A sprint with the same name already exists in this project.", await duplicate.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/sprints/2", Payload("Sprint", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Other", "New", 999))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Other", "New", 999))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/3", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/projects/NOPEE/sprints", Payload("Other"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync("/api/v1/projects/NOPEE/sprints/1", Payload("Other"))).StatusCode);
     }
 
     [Fact]
@@ -79,16 +87,16 @@ public sealed class SprintEndpointTests
         client.Authenticate();
 
         Assert.Empty((await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/BRAVO/sprints"))!);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("First", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Other project", "Active", 2))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Second", "Closed", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("First"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/BRAVO/sprints", Payload("Other project"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Second"))).StatusCode);
 
         var projectSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/ALPHA/sprints");
         Assert.NotNull(projectSprints);
         Assert.Equal(new[]
         {
             new Sprint(1, "First", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1),
-            new Sprint(3, "Second", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Closed", 1)
+            new Sprint(3, "Second", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1)
         }, projectSprints);
         var otherSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/BRAVO/sprints");
         Assert.Equal(2, Assert.Single(otherSprints!).Id);
@@ -97,7 +105,6 @@ public sealed class SprintEndpointTests
         Assert.Contains("Project NOPEE was not found.", await missingProject.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/1/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v2/projects/ALPHA/sprints")).StatusCode);
-        Assert.Equal(3, (await client.GetFromJsonAsync<Sprint[]>("/api/v1/sprints"))!.Length);
     }
 
     [Fact]
@@ -106,21 +113,17 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
         client.Authenticate();
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload(" ", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload(new string('x', 201), "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "new", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "Other", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 0))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints",
-            new { name = "Sprint", startDate = "2026-12-15", endDate = "2026-12-01", state = "New", projectId = 1 })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints",
-            new { name = "Sprint", startDate = "invalid", endDate = "2026-12-01", state = "New", projectId = 1 })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints",
-            new { name = "Sprint", endDate = "2026-12-01", state = "New", projectId = 1 })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint", "Invalid", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload(" "))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload(new string('x', 201)))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints",
+            new { name = "Sprint", startDate = "2026-12-15", endDate = "2026-12-01" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints",
+            new { name = "Sprint", startDate = "invalid", endDate = "2026-12-01" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints",
+            new { name = "Sprint", endDate = "2026-12-01" })).StatusCode);
     }
 
     [Theory]
@@ -152,16 +155,66 @@ public sealed class SprintEndpointTests
     }
 
     [Fact]
-    public async Task SprintWithStoriesCannotBeMovedOrDeleted()
+    public async Task SprintWithStoriesCannotBeDeletedButCanBeUpdated()
     {
         await using var app = CreateApplication(sprintHasStories: true);
         await app.StartAsync();
         using var client = app.GetTestClient();
         client.Authenticate();
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint", "New", 2))).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Renamed", "Active", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1", Payload("Renamed"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task ChangesStateOnlyThroughAllowedTransitions()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var path = "/api/v1/projects/ALPHA/sprints/1/state";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PatchAsJsonAsync(path, new { state = "Active" })).StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { state = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/BRAVO/sprints/1/state", new { state = "Active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/NOPEE/sprints/1/state", new { state = "Active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "Closed" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { state = "Active" })).StatusCode);
+        Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        using var updated = await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1", new
+        {
+            name = "Updated", startDate = "2026-12-01", endDate = "2026-12-14", state = "Closed", projectId = 2
+        });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(new Sprint(1, "Updated", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Active", 1),
+            await updated.Content.ReadFromJsonAsync<Sprint>());
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "New" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "Active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { state = "Closed" })).StatusCode);
+        Assert.Equal("Closed", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { state = "Active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/99/state", new { state = "Active" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task StateChangeDetectsConcurrentTransition()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
+        store.SimulateConcurrentTransition = true;
+
+        using var response = await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("changed concurrently", await response.Content.ReadAsStringAsync());
+        Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
     }
 
     [Fact]
@@ -176,14 +229,14 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/BRAVO/sprints")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/sprints")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/sprints/1")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/sprints/1", Payload("Sprint", "Active", 1))).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload(""))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/projects/ALPHA/sprints/1")).StatusCode);
 
         var lines = (await client.GetStringAsync("/metrics")).Split('\n');
         MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
@@ -202,8 +255,6 @@ public sealed class SprintEndpointTests
             && !line.Contains("project_id=", StringComparison.Ordinal));
         Assert.EndsWith("} 2", failedDuration.TrimEnd('\r'));
         MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
-            "sprint_operation=\"list\"", "http_response_status_code=\"200\"");
-        MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
             "sprint_operation=\"get\"", "http_response_status_code=\"200\"");
         MetricAssertions.HasValue(lines, "sprints_api_requests_total", "1",
             "sprint_operation=\"create\"", "http_response_status_code=\"400\"");
@@ -211,7 +262,7 @@ public sealed class SprintEndpointTests
             "sprint_operation=\"create\"", "http_response_status_code=\"409\"");
         MetricAssertions.HasValue(lines, "sprints_api_request_duration_seconds_count", "3", "sprint_operation=\"create\"");
         MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"create\"");
-        MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"update\"");
+        MetricAssertions.HasValue(lines, "sprints_api_changes_total", "2", "sprint_operation=\"update\"");
         MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"delete\"");
         Assert.Contains(lines, line => line.StartsWith("sprints_api_request_duration_seconds_bucket{", StringComparison.Ordinal)
             && line.Contains("sprint_operation=\"list_by_project\"", StringComparison.Ordinal)
@@ -226,8 +277,8 @@ public sealed class SprintEndpointTests
         Assert.DoesNotContain("NOPEE", string.Join('\n', lines));
     }
 
-    private static object Payload(string name, string state, int projectId) =>
-        new { name, startDate = "2026-12-01", endDate = "2026-12-14", state, projectId };
+    private static object Payload(string name) =>
+        new { name, startDate = "2026-12-01", endDate = "2026-12-14" };
 
     private static WebApplication CreateApplication(bool sprintHasStories = false, bool includeMetrics = false)
     {
@@ -272,18 +323,22 @@ public sealed class SprintEndpointTests
     {
         private readonly Dictionary<int, SprintEntity> sprints = [];
         private int nextId = 1;
-
-        public Task<IReadOnlyList<SprintEntity>> GetSprintsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<SprintEntity>>(sprints.Values.ToArray());
+        public bool SimulateConcurrentTransition { get; set; }
 
         public Task<IReadOnlyList<SprintEntity>> GetSprintsByProjectIdAsync(int projectId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<SprintEntity>>(sprints.Values.Where(sprint => sprint.ProjectId == projectId).ToArray());
 
-        public Task<SprintEntity?> GetSprintByIdAsync(int id, CancellationToken cancellationToken) =>
-            Task.FromResult(sprints.GetValueOrDefault(id));
+        public Task<SprintEntity?> GetSprintByIdAsync(int projectId, int id, CancellationToken cancellationToken) =>
+            Task.FromResult(sprints.TryGetValue(id, out var sprint) && sprint.ProjectId == projectId
+                ? new SprintEntity
+                {
+                    Id = sprint.Id, ProjectId = sprint.ProjectId, Name = sprint.Name,
+                    StartDate = sprint.StartDate, EndDate = sprint.EndDate, State = sprint.State
+                }
+                : null);
 
         public Task<SprintEntity> AddSprintAsync(
-            string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken)
+            string name, DateOnly startDate, DateOnly endDate, SprintState state, int projectId, CancellationToken cancellationToken)
         {
             Validate(name, projectId, null);
             var sprint = new SprintEntity { Id = nextId++, Name = name, StartDate = startDate, EndDate = endDate, State = state, ProjectId = projectId };
@@ -292,29 +347,43 @@ public sealed class SprintEndpointTests
         }
 
         public Task<SprintEntity?> UpdateSprintAsync(
-            int id, string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken)
+            int projectId, int id, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken)
         {
-            if (!sprints.TryGetValue(id, out var sprint))
+            if (!sprints.TryGetValue(id, out var sprint) || sprint.ProjectId != projectId)
             {
                 return Task.FromResult<SprintEntity?>(null);
             }
 
-            if (hasStories && sprint.ProjectId != projectId)
-            {
-                throw new SprintHasStoriesException(new InvalidOperationException("database detail"));
-            }
             Validate(name, projectId, id);
             sprint.Name = name;
             sprint.StartDate = startDate;
             sprint.EndDate = endDate;
-            sprint.State = state;
-            sprint.ProjectId = projectId;
             return Task.FromResult<SprintEntity?>(sprint);
         }
 
-        public Task<bool> DeleteSprintAsync(int id, CancellationToken cancellationToken)
+        public Task<bool> UpdateSprintStateAsync(
+            int projectId, int id, SprintState expectedState, SprintState state, CancellationToken cancellationToken)
         {
-            if (hasStories && sprints.ContainsKey(id))
+            if (!sprints.TryGetValue(id, out var sprint) || sprint.ProjectId != projectId || sprint.State != expectedState)
+            {
+                return Task.FromResult(false);
+            }
+            if (SimulateConcurrentTransition)
+            {
+                sprint.State = state;
+                return Task.FromResult(false);
+            }
+            sprint.State = state;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> DeleteSprintAsync(int projectId, int id, CancellationToken cancellationToken)
+        {
+            if (!sprints.TryGetValue(id, out var sprint) || sprint.ProjectId != projectId)
+            {
+                return Task.FromResult(false);
+            }
+            if (hasStories)
             {
                 throw new SprintHasStoriesException(new InvalidOperationException("database detail"));
             }

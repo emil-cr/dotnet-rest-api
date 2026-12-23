@@ -75,6 +75,17 @@ public static class StoryEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        endpoints.MapPatch("/{id:int}/sprint", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, StorySprintRequest request, IStoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.UpdateSprintAsync(projectKey, id, request.SprintId, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
+            .WithName("UpdateStorySprintV1")
+            .WithSummary("Assign or unassign a story's sprint.")
+            .WithDescription("The sprint must belong to the project and not be closed. Unassign before moving to another sprint.")
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         endpoints.MapDelete("/{id:int}", async ([FromRoute(Name = "project-key")] string projectKey, int id, IStoryService service, CancellationToken cancellationToken) =>
         {
             await service.DeleteAsync(projectKey, id, cancellationToken);

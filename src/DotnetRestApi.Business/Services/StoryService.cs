@@ -80,6 +80,28 @@ public sealed class StoryService(
         logger.LogInformation("Deleted story {StoryId}", id);
     }
 
+    public async Task<Story> UpdateSprintAsync(string projectKey, int id, int? sprintId, CancellationToken cancellationToken)
+    {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var (story, error) = await repository.UpdateStorySprintAsync(projectId, id, sprintId, cancellationToken);
+        switch (error)
+        {
+            case StorySprintAssignmentError.StoryNotFound:
+                throw new NotFoundException("Story", id);
+            case StorySprintAssignmentError.SprintNotFound:
+                throw new InvalidStorySprintException();
+            case StorySprintAssignmentError.SprintClosed:
+                throw new ConflictException("Stories cannot be assigned to or unassigned from a closed sprint.");
+            case StorySprintAssignmentError.AlreadyAssigned:
+                throw new ConflictException("Unassign the story before assigning it to another sprint.");
+            case StorySprintAssignmentError.None when story is not null:
+                logger.LogInformation("Updated sprint assignment for story {StoryId}", id);
+                return ToModel(story);
+            default:
+                throw new InvalidOperationException("The sprint assignment update returned an invalid result.");
+        }
+    }
+
     public async Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken)
     {
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);

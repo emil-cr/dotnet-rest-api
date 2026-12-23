@@ -5,6 +5,7 @@ using Npgsql;
 using org.company.business.Exceptions;
 using org.company.business.Services;
 using org.company.data;
+using org.company.data.Entities;
 using org.company.data.Exceptions;
 using org.company.data.Repositories;
 using Xunit;
@@ -13,6 +14,29 @@ namespace org.company.tests;
 
 public sealed class SprintRepositoryTests
 {
+    [Theory]
+    [InlineData(SprintState.New, "New")]
+    [InlineData(SprintState.Active, "Active")]
+    [InlineData(SprintState.Closed, "Closed")]
+    public void SprintStateConverterPreservesDatabaseValues(SprintState state, string value)
+    {
+        using var context = CreateContext(CreateDatabaseError("unused", PostgresErrorCodes.CheckViolation));
+        var property = context.Model.FindEntityType(typeof(SprintEntity))!.FindProperty(nameof(SprintEntity.State))!;
+        var converter = property.GetTypeMapping().Converter!;
+        Assert.Equal(value, converter.ConvertToProvider(state));
+        Assert.Equal(state, converter.ConvertFromProvider(value));
+    }
+
+    [Fact]
+    public void SprintStateConverterRejectsUnknownValues()
+    {
+        using var context = CreateContext(CreateDatabaseError("unused", PostgresErrorCodes.CheckViolation));
+        var converter = context.Model.FindEntityType(typeof(SprintEntity))!
+            .FindProperty(nameof(SprintEntity.State))!.GetTypeMapping().Converter!;
+        Assert.Throws<InvalidOperationException>(() => converter.ConvertFromProvider("active"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => converter.ConvertToProvider((SprintState)100));
+    }
+
     [Fact]
     public async Task DuplicateNameIsTranslatedToConflict()
     {
@@ -21,7 +45,7 @@ public sealed class SprintRepositoryTests
         var service = CreateService(context);
 
         var exception = await Assert.ThrowsAsync<ConflictException>(() =>
-            service.CreateAsync("Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1, CancellationToken.None));
+            service.CreateAsync("ALPHA", "Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), CancellationToken.None));
 
         Assert.Same(databaseError, Assert.IsType<DuplicateSprintNameException>(exception.InnerException).InnerException);
     }
@@ -34,7 +58,7 @@ public sealed class SprintRepositoryTests
         var service = CreateService(context);
 
         var exception = await Assert.ThrowsAsync<NotFoundException>(() =>
-            service.CreateAsync("Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 42, CancellationToken.None));
+            service.CreateAsync("NOPEE", "Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), CancellationToken.None));
 
         Assert.Equal("Project", exception.Resource);
         Assert.Equal(42, exception.Id);
@@ -50,7 +74,7 @@ public sealed class SprintRepositoryTests
         await using var context = CreateContext(databaseError);
 
         var exception = await Assert.ThrowsAsync<DbUpdateException>(() =>
-            CreateService(context).CreateAsync("Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1, CancellationToken.None));
+            CreateService(context).CreateAsync("ALPHA", "Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), CancellationToken.None));
 
         Assert.Same(databaseError, exception);
     }
@@ -67,8 +91,21 @@ public sealed class SprintRepositoryTests
 
     private static SprintService CreateService(CatalogDbContext context) =>
         new(new SprintRepository(context, NullLogger<SprintRepository>.Instance),
-            new ProjectRepository(context, NullLogger<ProjectRepository>.Instance),
+            new ProjectStore(),
             NullLogger<SprintService>.Instance);
+
+    private sealed class ProjectStore : IProjectRepository
+    {
+        public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult<ProjectEntity?>(new ProjectEntity
+            {
+                Id = key == "NOPEE" ? 42 : 1, Key = key, Name = "Project", Description = ""
+            });
+        public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
 
     private sealed class FailingSaveChangesInterceptor(DbUpdateException exception) : SaveChangesInterceptor
     {

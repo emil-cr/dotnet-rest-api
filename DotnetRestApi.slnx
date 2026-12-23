@@ -2,6 +2,7 @@
   <Folder Name="/Solution Items/">
     <File Path="DotnetRestApi.rest" />
     <File Path="DotnetRestApi_Projects.rest" />
+    <File Path="DotnetRestApi_Sprints.rest" />
     <File Path="DotnetRestApi_Stories.rest" />
   </Folder>
   <Folder Name="/src/">

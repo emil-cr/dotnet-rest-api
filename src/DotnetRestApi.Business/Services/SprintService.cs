@@ -12,13 +12,6 @@ public sealed class SprintService(
     IProjectRepository projectRepository,
     ILogger<SprintService> logger) : ISprintService
 {
-    public async Task<IReadOnlyList<Sprint>> GetAllAsync(CancellationToken cancellationToken)
-    {
-        var sprints = await repository.GetSprintsAsync(cancellationToken);
-        logger.LogInformation("Retrieved {SprintCount} sprints", sprints.Count);
-        return sprints.Select(ToModel).ToArray();
-    }
-
     public async Task<(int ProjectId, IReadOnlyList<Sprint> Sprints)> GetByProjectKeyAsync(string projectKey, CancellationToken cancellationToken)
     {
         var project = await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
@@ -29,20 +22,22 @@ public sealed class SprintService(
         return (project.Id, sprints.Select(ToModel).ToArray());
     }
 
-    public async Task<Sprint> GetByIdAsync(int id, CancellationToken cancellationToken)
+    public async Task<Sprint> GetByIdAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
-        var sprint = await repository.GetSprintByIdAsync(id, cancellationToken)
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var sprint = await repository.GetSprintByIdAsync(projectId, id, cancellationToken)
             ?? throw new NotFoundException("Sprint", id);
         logger.LogInformation("Retrieved sprint {SprintId}", id);
         return ToModel(sprint);
     }
 
     public async Task<Sprint> CreateAsync(
-        string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken)
+        string projectKey, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken)
     {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var sprint = await repository.AddSprintAsync(name, startDate, endDate, state, projectId, cancellationToken);
+            var sprint = await repository.AddSprintAsync(name, startDate, endDate, SprintState.New, projectId, cancellationToken);
             logger.LogInformation("Created sprint {SprintId}", sprint.Id);
             return ToModel(sprint);
         }
@@ -57,11 +52,12 @@ public sealed class SprintService(
     }
 
     public async Task<Sprint> UpdateAsync(
-        int id, string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken)
+        string projectKey, int id, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken)
     {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var sprint = await repository.UpdateSprintAsync(id, name, startDate, endDate, state, projectId, cancellationToken)
+            var sprint = await repository.UpdateSprintAsync(projectId, id, name, startDate, endDate, cancellationToken)
                 ?? throw new NotFoundException("Sprint", id);
             logger.LogInformation("Updated sprint {SprintId}", id);
             return ToModel(sprint);
@@ -70,21 +66,40 @@ public sealed class SprintService(
         {
             throw new ConflictException("A sprint with the same name already exists in this project.", exception);
         }
-        catch (SprintProjectNotFoundException exception)
-        {
-            throw new NotFoundException("Project", exception.ProjectId);
-        }
-        catch (SprintHasStoriesException exception)
-        {
-            throw new ConflictException("A sprint with stories cannot be moved to another project.", exception);
-        }
     }
 
-    public async Task DeleteAsync(int id, CancellationToken cancellationToken)
+    public async Task<Sprint> UpdateStateAsync(string projectKey, int id, string state, CancellationToken cancellationToken)
     {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var sprint = await repository.GetSprintByIdAsync(projectId, id, cancellationToken)
+            ?? throw new NotFoundException("Sprint", id);
+
+        if (!SprintStateValues.TryParse(state, out var targetState)
+            || (sprint.State, targetState) is not ((SprintState.New, SprintState.Active) or (SprintState.Active, SprintState.Closed)))
+        {
+            throw new ConflictException($"Cannot change sprint state from '{SprintStateValues.Format(sprint.State)}' to '{state}'.");
+        }
+
+        if (!await repository.UpdateSprintStateAsync(projectId, id, sprint.State, targetState, cancellationToken))
+        {
+            if (await repository.GetSprintByIdAsync(projectId, id, cancellationToken) is null)
+            {
+                throw new NotFoundException("Sprint", id);
+            }
+            throw new ConflictException("Sprint state changed concurrently; retry the request.");
+        }
+
+        sprint.State = targetState;
+        logger.LogInformation("Updated state of sprint {SprintId}", id);
+        return ToModel(sprint);
+    }
+
+    public async Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken)
+    {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            if (!await repository.DeleteSprintAsync(id, cancellationToken))
+            if (!await repository.DeleteSprintAsync(projectId, id, cancellationToken))
             {
                 throw new NotFoundException("Sprint", id);
             }
@@ -97,6 +112,10 @@ public sealed class SprintService(
         logger.LogInformation("Deleted sprint {SprintId}", id);
     }
 
+    private async Task<int> GetProjectIdAsync(string projectKey, CancellationToken cancellationToken) =>
+        (await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
+            ?? throw new NotFoundException("Project", projectKey)).Id;
+
     private static Sprint ToModel(SprintEntity sprint) =>
-        new(sprint.Id, sprint.Name, sprint.StartDate, sprint.EndDate, sprint.State, sprint.ProjectId);
+        new(sprint.Id, sprint.Name, sprint.StartDate, sprint.EndDate, SprintStateValues.Format(sprint.State), sprint.ProjectId);
 }
