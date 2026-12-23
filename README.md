@@ -60,11 +60,27 @@ The API exposes anonymous Prometheus-format metrics at
 http://localhost:8080/metrics (port 5000 when running through Aspire). It
 collects ASP.NET Core request and .NET runtime metrics with OpenTelemetry.
 Compose Prometheus scrapes `api:8080` every 15 seconds and stores its data in
-the `prometheus-data` volume. GC metrics are excluded from Prometheus ingestion
-but remain visible at `/metrics`. Previously stored GC metrics remain until
-their normal retention expires. In the Prometheus UI, check **Status > Targets**
+the `prometheus-data` volume. By default, GC metrics are excluded from
+`/metrics` and Prometheus ingestion. Previously stored GC metrics remain until their normal
+retention expires. In the Prometheus UI, check **Status > Targets**
 or query `up{job="dotnet-rest-api"}`; after a request to `/health`, try
 `http_server_request_duration_seconds_count`.
+
+To exclude additional metrics from `/metrics`, add their OpenTelemetry
+instrument names to `Metrics:ExcludedInstruments` in
+`src/DotnetRestApi/appsettings.json`. Entries match exact names, or prefixes
+when ending in `*`; matching is case-sensitive. For example:
+
+```json
+"ExcludedInstruments": ["dotnet.gc.*", "projects.api.request.duration"]
+```
+
+Use instrument names rather than Prometheus series names: for example,
+`projects.api.request.duration` produces `projects_api_request_duration_seconds`
+series. Restart the API after changing the configuration; rebuild the image
+first if the configuration is baked into a container image. The separate
+Prometheus ingestion filter in `prometheus.yml` also excludes GC metrics, even
+if their API exclusion is removed.
 
 Project CRUD endpoints in v1 and v2, and sprint and story endpoints in v1,
 also expose:

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using org.company.api;
 using Xunit;
@@ -11,12 +12,24 @@ namespace org.company.tests;
 
 public sealed class MetricsTests
 {
-    [Fact]
-    public async Task ExposesAnonymousPrometheusMetricsWithoutChangingApiAuthorization()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExposesAnonymousPrometheusMetricsWithoutChangingApiAuthorization(bool excludeProjectDuration)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
-        builder.Services.AddApiMetrics();
+        var exclusions = new Dictionary<string, string?>
+        {
+            ["Metrics:ExcludedInstruments:0"] = "dotnet.gc.*",
+            ["Metrics:ExcludedInstruments:1"] = "dotnet.thread_pool.thread.coun"
+        };
+        if (excludeProjectDuration)
+        {
+            exclusions["Metrics:ExcludedInstruments:2"] = "projects.api.request.duration";
+        }
+        builder.Configuration.AddInMemoryCollection(exclusions);
+        builder.Services.AddApiMetrics(builder.Configuration);
         builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
@@ -36,6 +49,8 @@ public sealed class MetricsTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/probe/1")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/protected")).StatusCode);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
 
         using var response = await client.GetAsync("/metrics");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -46,8 +61,31 @@ public sealed class MetricsTests
         Assert.DoesNotContain(metrics.Split('\n'), line =>
             line.StartsWith("http_server_request_duration", StringComparison.Ordinal)
             && line.Contains("http_route=\"/metrics\"", StringComparison.Ordinal));
-        Assert.Contains("dotnet_gc_", metrics);
+        Assert.DoesNotContain("dotnet_gc_", metrics);
+        Assert.Contains("dotnet_thread_pool_thread_count", metrics);
         Assert.Contains("service_name=\"dotnet-rest-api\"", metrics);
         Assert.Contains("projects_api_requests_total", metrics);
+        if (excludeProjectDuration)
+        {
+            Assert.DoesNotContain("projects_api_request_duration", metrics);
+        }
+        else
+        {
+            Assert.Contains("projects_api_request_duration", metrics);
+        }
+    }
+
+    [Theory]
+    [InlineData("dotnet.*.count")]
+    [InlineData("dotnet.gc.**")]
+    public void RejectsInvalidExclusionPatterns(string pattern)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Metrics:ExcludedInstruments:0"] = pattern
+        });
+
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddApiMetrics(builder.Configuration));
     }
 }

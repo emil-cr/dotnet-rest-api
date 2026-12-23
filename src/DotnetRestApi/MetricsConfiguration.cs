@@ -8,8 +8,20 @@ public static class MetricsConfiguration
 {
     internal static readonly object ProjectIdItemKey = new();
 
-    public static void AddApiMetrics(this IServiceCollection services)
+    public static void AddApiMetrics(this IServiceCollection services, IConfiguration configuration)
     {
+        var excludedInstruments = configuration.GetSection("Metrics:ExcludedInstruments").Get<string[]>() ?? [];
+        foreach (var pattern in excludedInstruments)
+        {
+            if (string.IsNullOrWhiteSpace(pattern)
+                || pattern.Trim() != pattern
+                || pattern.IndexOf('*') is var wildcard && wildcard >= 0 && wildcard != pattern.Length - 1)
+            {
+                throw new InvalidOperationException(
+                    "Metrics:ExcludedInstruments entries must be instrument names or prefixes ending in '*'.");
+            }
+        }
+
         services.AddSingleton<ProjectMetrics>();
         services.AddSingleton<WorkItemMetrics>();
         services.AddOpenTelemetry()
@@ -19,9 +31,21 @@ public static class MetricsConfiguration
                 .AddRuntimeInstrumentation()
                 .AddMeter(ProjectMetrics.MeterName)
                 .AddMeter(WorkItemMetrics.MeterName)
-                .AddView("projects.api.request.duration", DurationView())
-                .AddView("sprints.api.request.duration", DurationView())
-                .AddView("stories.api.request.duration", DurationView())
+                .AddView(instrument =>
+                {
+                    if (excludedInstruments.Any(pattern => pattern.EndsWith('*')
+                        ? instrument.Name.StartsWith(pattern[..^1], StringComparison.Ordinal)
+                        : instrument.Name.Equals(pattern, StringComparison.Ordinal)))
+                    {
+                        return MetricStreamConfiguration.Drop;
+                    }
+
+                    return instrument.Name is "projects.api.request.duration"
+                        or "sprints.api.request.duration"
+                        or "stories.api.request.duration"
+                        ? DurationView()
+                        : null;
+                })
                 .AddPrometheusExporter());
     }
 

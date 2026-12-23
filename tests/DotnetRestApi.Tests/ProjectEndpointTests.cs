@@ -235,7 +235,7 @@ public sealed class ProjectEndpointTests
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Services.AddApiValidation();
-        builder.Services.AddApiMetrics();
+        builder.Services.AddApiMetrics(builder.Configuration);
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();

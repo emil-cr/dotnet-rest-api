@@ -372,7 +372,7 @@ public sealed class StoryEndpointTests
         builder.Services.AddApiValidation();
         if (includeMetrics)
         {
-            builder.Services.AddApiMetrics();
+            builder.Services.AddApiMetrics(builder.Configuration);
         }
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();

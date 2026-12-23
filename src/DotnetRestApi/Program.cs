@@ -39,7 +39,7 @@ public static class Program
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddApiValidation();
-        builder.Services.AddApiMetrics();
+        builder.Services.AddApiMetrics(builder.Configuration);
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
         builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
