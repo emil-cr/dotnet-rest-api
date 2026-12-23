@@ -28,8 +28,8 @@ public sealed class MetricsTests
         {
             exclusions["Metrics:ExcludedInstruments:2"] = "projects.api.request.duration";
         }
-        builder.Configuration.AddInMemoryCollection(exclusions);
-        builder.Services.AddApiMetrics(builder.Configuration);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(exclusions).Build();
+        builder.Services.AddApiMetrics(configuration);
         builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
@@ -81,11 +81,13 @@ public sealed class MetricsTests
     public void RejectsInvalidExclusionPatterns(string pattern)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Metrics:ExcludedInstruments:0"] = pattern
-        });
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Metrics:ExcludedInstruments:0"] = pattern
+            })
+            .Build();
 
-        Assert.Throws<InvalidOperationException>(() => builder.Services.AddApiMetrics(builder.Configuration));
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddApiMetrics(configuration));
     }
 }
