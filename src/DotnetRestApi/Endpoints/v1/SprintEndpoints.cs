@@ -10,7 +10,10 @@ public static class SprintEndpoints
 {
     public static void MapSprints(this RouteGroupBuilder app)
     {
-        app.MapGet("/projects/{project-key}/sprints", async (
+        var endpoints = app.MapGroup("/projects/{project-key}/sprints").WithTags("Sprints");
+        const string getByIdRoute = "GetSprintByIdV1";
+
+        endpoints.MapGet("/", async (
             [FromRoute(Name = "project-key")] string projectKey, HttpContext context, ISprintService service, CancellationToken cancellationToken) =>
         {
             var (projectId, sprints) = await service.GetByProjectKeyAsync(projectKey, cancellationToken);
@@ -25,18 +28,9 @@ public static class SprintEndpoints
             .Produces<Sprint[]>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        var endpoints = app.MapGroup("/sprints").WithTags("Sprints");
-        const string getByIdRoute = "GetSprintByIdV1";
-
-        endpoints.MapGet("/", async (ISprintService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "list"))
-            .WithName("GetSprintsV1")
-            .WithSummary("Get all sprints.")
-            .Produces<Sprint[]>(StatusCodes.Status200OK);
-
-        endpoints.MapGet("/{id:int}", async (int id, ISprintService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(ToResponse(await service.GetByIdAsync(id, cancellationToken))))
+        endpoints.MapGet("/{id:int}", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, ISprintService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.GetByIdAsync(projectKey, id, cancellationToken))))
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "get"))
             .WithName(getByIdRoute)
             .WithSummary("Get a sprint by ID.")
@@ -44,34 +38,47 @@ public static class SprintEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         endpoints.MapPost("/", async Task<CreatedAtRoute<Sprint>> (
-            SprintRequest request, ISprintService service, CancellationToken cancellationToken) =>
+            [FromRoute(Name = "project-key")] string projectKey, SprintRequest request, ISprintService service, CancellationToken cancellationToken) =>
         {
-            var sprint = await service.CreateAsync(request.Name, request.StartDate, request.EndDate, request.State, request.ProjectId, cancellationToken);
-            return TypedResults.CreatedAtRoute(ToResponse(sprint), getByIdRoute, new { id = sprint.Id });
+            var sprint = await service.CreateAsync(projectKey, request.Name, request.StartDate, request.EndDate, cancellationToken);
+            return TypedResults.CreatedAtRoute(ToResponse(sprint), getByIdRoute,
+                new RouteValueDictionary { ["project-key"] = projectKey, ["id"] = sprint.Id });
         })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "create"))
             .WithName("CreateSprintV1")
             .WithSummary("Create a sprint.")
-            .WithDescription("Requires an existing project. Names are unique case-insensitively within a project. State must be New, Active, or Closed.")
+            .WithDescription("Requires an existing project. Names are unique case-insensitively within a project. New sprints have state New.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         endpoints.MapPut("/{id:int}", async (
-            int id, SprintRequest request, ISprintService service, CancellationToken cancellationToken) =>
+            [FromRoute(Name = "project-key")] string projectKey, int id, SprintRequest request, ISprintService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.UpdateAsync(
-                id, request.Name, request.StartDate, request.EndDate, request.State, request.ProjectId, cancellationToken))))
+                projectKey, id, request.Name, request.StartDate, request.EndDate, cancellationToken))))
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "update"))
             .WithName("UpdateSprintV1")
             .WithSummary("Update a sprint.")
-            .WithDescription("Replaces the sprint's name, dates, state, and project. A sprint with stories cannot be moved to another project.")
+            .WithDescription("Replaces the sprint's name and dates. The project and state cannot be changed.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        endpoints.MapDelete("/{id:int}", async (int id, ISprintService service, CancellationToken cancellationToken) =>
+        endpoints.MapPatch("/{id:int}/state", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, SprintStateRequest request, ISprintService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.UpdateStateAsync(projectKey, id, request.State, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "update"))
+            .WithName("UpdateSprintStateV1")
+            .WithSummary("Change a sprint's state.")
+            .WithDescription("Allowed transitions: New to Active, and Active to Closed.")
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        endpoints.MapDelete("/{id:int}", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, ISprintService service, CancellationToken cancellationToken) =>
         {
-            await service.DeleteAsync(id, cancellationToken);
+            await service.DeleteAsync(projectKey, id, cancellationToken);
             return TypedResults.NoContent();
         })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "delete"))

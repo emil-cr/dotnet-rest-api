@@ -1,0 +1,48 @@
+@baseUrl = http://localhost:8080
+@keycloakUrl = http://localhost:8081
+@project-key = CDVOS
+@accessToken = {{generateToken.response.body.$.access_token}}
+
+# Run this request first. The alice/alice credentials are for local development only.
+
+### Generate a Keycloak access token
+# @name generateToken
+# @prompt password Client secret for the projects-api Keycloak client
+POST {{keycloakUrl}}/realms/projects-api/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=projects-api&client_secret={{password}}&username=alice&password=alice
+
+### Get sprints by project key
+# Returns 404 if the project does not exist.
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints
+Authorization: Bearer {{accessToken}}
+
+### Get sprint by project key and sprint ID
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1
+Authorization: Bearer {{accessToken}}
+
+### Create a sprint
+POST {{baseUrl}}/api/v1/projects/{{project-key}}/sprints
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14" }
+
+### Update a sprint
+PUT {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14" }
+
+### Advance the sprint state
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1/state
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "state": "Active" }
+
+### Delete a sprint
+DELETE {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1
+Authorization: Bearer {{accessToken}}

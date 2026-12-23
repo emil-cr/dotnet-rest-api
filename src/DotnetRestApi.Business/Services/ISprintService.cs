@@ -4,10 +4,10 @@ namespace org.company.business.Services;
 
 public interface ISprintService
 {
-    Task<IReadOnlyList<Sprint>> GetAllAsync(CancellationToken cancellationToken);
     Task<(int ProjectId, IReadOnlyList<Sprint> Sprints)> GetByProjectKeyAsync(string projectKey, CancellationToken cancellationToken);
-    Task<Sprint> GetByIdAsync(int id, CancellationToken cancellationToken);
-    Task<Sprint> CreateAsync(string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken);
-    Task<Sprint> UpdateAsync(int id, string name, DateOnly startDate, DateOnly endDate, string state, int projectId, CancellationToken cancellationToken);
-    Task DeleteAsync(int id, CancellationToken cancellationToken);
+    Task<Sprint> GetByIdAsync(string projectKey, int id, CancellationToken cancellationToken);
+    Task<Sprint> CreateAsync(string projectKey, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken);
+    Task<Sprint> UpdateAsync(string projectKey, int id, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken);
+    Task<Sprint> UpdateStateAsync(string projectKey, int id, string state, CancellationToken cancellationToken);
+    Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken);
 }

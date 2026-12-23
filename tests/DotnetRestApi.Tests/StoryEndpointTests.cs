@@ -30,7 +30,7 @@ public sealed class StoryEndpointTests
             .Where(endpoint => endpoint.RoutePattern.RawText!.StartsWith(
                 "/api/v1/projects/{project-key}/stories", StringComparison.Ordinal))
             .ToArray();
-        Assert.Equal(6, routes.Length);
+        Assert.Equal(7, routes.Length);
         foreach (var route in routes)
         {
             Assert.Contains(route.RoutePattern.Parameters, parameter => parameter.Name == "project-key");
@@ -194,6 +194,65 @@ public sealed class StoryEndpointTests
         Assert.Equal("Development", (await client.GetFromJsonAsync<Story>("/api/v1/projects/ALPHA/stories/1"))!.Status);
     }
 
+    [Fact]
+    public async Task AssignsAndUnassignsStoryWithoutChangingOtherFields()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        var store = (StoryStore)app.Services.GetRequiredService<IStoryRepository>();
+        await store.AddStoryAsync(new StoryEntity
+        {
+            Name = "ALPHA: Story", Description = "Details", Status = StoryStatus.Development,
+            ProjectId = 1, StoryPoints = 5
+        }, CancellationToken.None);
+        const string path = "/api/v1/projects/ALPHA/stories/1/sprint";
+
+        using var assigned = await client.PatchAsJsonAsync(path, new { sprintId = 10 });
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        var expected = new Story(1, "ALPHA: Story", "Details", "Development", 1, 10, 5);
+        Assert.Equal(expected, await assigned.Content.ReadFromJsonAsync<Story>());
+        Assert.Equal(expected, await client.GetFromJsonAsync<Story>("/api/v1/projects/ALPHA/stories/1"));
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { sprintId = 10 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { sprintId = 12 })).StatusCode);
+        Assert.Equal(expected, await client.GetFromJsonAsync<Story>("/api/v1/projects/ALPHA/stories/1"));
+
+        using var unassigned = await client.PatchAsJsonAsync(path, new { sprintId = (int?)null });
+        Assert.Equal(HttpStatusCode.OK, unassigned.StatusCode);
+        Assert.Equal(expected with { SprintId = null }, await unassigned.Content.ReadFromJsonAsync<Story>());
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { sprintId = (int?)null })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { sprintId = 12 })).StatusCode);
+        Assert.Equal(12, (await client.GetFromJsonAsync<Story>("/api/v1/projects/ALPHA/stories/1"))!.SprintId);
+    }
+
+    [Fact]
+    public async Task SprintAssignmentValidatesAuthenticationBodyProjectAndSprintState()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        const string path = "/api/v1/projects/ALPHA/stories/1/sprint";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PatchAsJsonAsync(path, new { sprintId = 10 })).StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/stories",
+            new { name = "Story", description = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { sprintId = 0 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { sprintId = -1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { sprintId = 999 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync(path, new { sprintId = 20 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { sprintId = 11 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/BRAVO/stories/1/sprint", new { sprintId = 20 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/NOPEE/stories/1/sprint", new { sprintId = 10 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/stories/999/sprint", new { sprintId = 10 })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync(path, new { sprintId = 10 })).StatusCode);
+        var store = (StoryStore)app.Services.GetRequiredService<IStoryRepository>();
+        store.CloseSprint(10);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync(path, new { sprintId = (int?)null })).StatusCode);
+        Assert.Equal(10, (await client.GetFromJsonAsync<Story>("/api/v1/projects/ALPHA/stories/1"))!.SprintId);
+    }
+
     [Theory]
     [InlineData("Development", 10)]
     [InlineData("invalid", -1)]
@@ -340,6 +399,8 @@ public sealed class StoryEndpointTests
             new { name = "Updated", description = "" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/stories/1/status",
             new { status = "In preparation" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/stories/1/sprint",
+            new { sprintId = 10 })).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v1/projects/ALPHA/stories/1")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v1/projects/ALPHA/stories/1")).StatusCode);
 
@@ -355,7 +416,7 @@ public sealed class StoryEndpointTests
             "story_operation=\"get\"", "http_response_status_code=\"200\"");
         MetricAssertions.HasValue(lines, "stories_api_request_duration_seconds_count", "2", "story_operation=\"create\"");
         MetricAssertions.HasValue(lines, "stories_api_changes_total", "1", "story_operation=\"create\"");
-        MetricAssertions.HasValue(lines, "stories_api_changes_total", "2", "story_operation=\"update\"");
+        MetricAssertions.HasValue(lines, "stories_api_changes_total", "3", "story_operation=\"update\"");
         MetricAssertions.HasValue(lines, "stories_api_changes_total", "1", "story_operation=\"delete\"");
         Assert.Contains(lines, line => line.StartsWith("stories_api_request_duration_seconds_bucket{", StringComparison.Ordinal)
             && line.Contains("story_operation=\"create\"", StringComparison.Ordinal)
@@ -404,8 +465,13 @@ public sealed class StoryEndpointTests
     private sealed class StoryStore : IStoryRepository
     {
         private readonly Dictionary<int, StoryEntity> stories = [];
+        private readonly Dictionary<int, (int ProjectId, string State)> sprints = new()
+        {
+            [10] = (1, "New"), [11] = (1, "Closed"), [12] = (1, "Active"), [20] = (2, "New")
+        };
         private int nextId = 1;
         public Action? BeforeStatusUpdate { get; set; }
+        public void CloseSprint(int id) => sprints[id] = (sprints[id].ProjectId, "Closed");
 
         public Task<IReadOnlyList<StoryEntity>> GetStoriesAsync(int projectId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<StoryEntity>>(stories.Values.Where(story => story.ProjectId == projectId).OrderBy(story => story.Id).ToArray());
@@ -436,6 +502,24 @@ public sealed class StoryEndpointTests
 
         public Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) =>
             Task.FromResult(stories.TryGetValue(id, out var story) && story.ProjectId == projectId && stories.Remove(id));
+
+        public Task<(StoryEntity? Story, StorySprintAssignmentError Error)> UpdateStorySprintAsync(
+            int projectId, int id, int? sprintId, CancellationToken cancellationToken)
+        {
+            if (!stories.TryGetValue(id, out var story) || story.ProjectId != projectId)
+                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.StoryNotFound));
+            if (story.SprintId == sprintId)
+                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((story, StorySprintAssignmentError.None));
+            if (story.SprintId is not null && sprintId is not null)
+                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.AlreadyAssigned));
+            var affectedSprintId = story.SprintId ?? sprintId!.Value;
+            if (!sprints.TryGetValue(affectedSprintId, out var sprint) || sprint.ProjectId != projectId)
+                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.SprintNotFound));
+            if (sprint.State == "Closed")
+                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.SprintClosed));
+            story.SprintId = sprintId;
+            return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((story, StorySprintAssignmentError.None));
+        }
 
         public Task<bool> UpdateStoryStatusAsync(int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken)
         {
