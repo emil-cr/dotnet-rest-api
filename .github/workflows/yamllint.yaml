@@ -20,5 +20,5 @@ jobs:
           
       - name: Lint
         run: |
-          "$RUNNER_TEMP/yamllint/bin/yamllint" . -config-file .yamllint
+          "$RUNNER_TEMP/yamllint/bin/yamllint" --config-file .yamllint.yaml .
         shell: bash
