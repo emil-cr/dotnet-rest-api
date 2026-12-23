@@ -1,3 +1,4 @@
+---
 name: Semgrep
 
 on:
@@ -22,31 +23,82 @@ jobs:
       image: semgrep/semgrep
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # 7.0.1
 
       - name: Scan with Semgrep
         id: semgrep
-        run: semgrep scan --config p/csharp --metrics off --error --text --json-output=semgrep-results.json .
+        run: |
+          semgrep scan --config p/csharp --metrics off --error --text \
+            --sarif-output=semgrep-results.sarif .
+        shell: bash
 
       - name: Publish scan summary
         if: always() && steps.semgrep.outcome != 'skipped'
         env:
           SEMGREP_OUTCOME: ${{ steps.semgrep.outcome }}
+        shell: python
         run: |
-          test -s semgrep-results.json
-          jq -r '
-            def cell: (. // "-") | tostring | gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|");
-            if (.results | type) != "array" then error("Semgrep report is missing results") else . end |
-            "## Semgrep source scan\n",
-            "| Severity | File | Line | Rule | Message |",
-            "| --- | --- | --- | --- | --- |",
-            (
-              [.results[] |
-                [.extra.severity, .path, .start.line, .check_id, .extra.message] |
-                map(cell) | "| " + join(" | ") + " |"
-              ] |
-              if length > 0 then .[]
-              elif env.SEMGREP_OUTCOME == "failure" then "| Scan failed; check the logs | | | | |"
-              else "| No findings | | | | |" end
-            )
-          ' semgrep-results.json >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+          import re
+          from urllib.parse import unquote
+
+          def cell(value):
+              if value is None or value is False:
+                  value = "-"
+              text = value if isinstance(value, str) else json.dumps(
+                  value, ensure_ascii=False, separators=(",", ":")
+              )
+              return re.sub(r"[\r\n]+", " ", text).replace("|", r"\|")
+
+          with open("semgrep-results.sarif", encoding="utf-8") as report_file:
+              report = json.load(report_file)
+          if not isinstance(report, dict) or report.get("version") != "2.1.0":
+              raise ValueError("Invalid Semgrep SARIF report")
+          runs = report.get("runs")
+          if not isinstance(runs, list) or not runs:
+              raise ValueError("Semgrep SARIF report is missing runs")
+
+          lines = [
+              "## Semgrep source scan",
+              "",
+              "| Severity | File | Line | Rule | Message |",
+              "| --- | --- | --- | --- | --- |",
+          ]
+          count = 0
+          for run in runs:
+              results = run.get("results")
+              if not isinstance(results, list):
+                  raise ValueError("Semgrep SARIF results must be an array")
+              rules = run["tool"]["driver"].get("rules", [])
+              if not isinstance(rules, list):
+                  raise ValueError("Semgrep SARIF rules must be an array")
+              rules_by_id = {rule["id"]: rule for rule in rules}
+              for result in results:
+                  rule_id = result.get("ruleId")
+                  level = result.get("level")
+                  if level is None:
+                      rule = rules_by_id.get(rule_id, {})
+                      level = rule.get("defaultConfiguration", {}).get("level")
+                  severity = {"error": "ERROR", "warning": "WARNING", "note": "INFO"}.get(
+                      level, level
+                  )
+                  locations = result.get("locations", [])
+                  if not isinstance(locations, list):
+                      raise ValueError("Semgrep SARIF locations must be an array")
+                  physical = locations[0].get("physicalLocation", {}) if locations else {}
+                  uri = physical.get("artifactLocation", {}).get("uri")
+                  path = unquote(uri) if uri is not None else None
+                  line = physical.get("region", {}).get("startLine")
+                  values = [severity, path, line, rule_id, result["message"]["text"]]
+                  lines.append("| " + " | ".join(cell(value) for value in values) + " |")
+                  count += 1
+          if count == 0:
+              message = (
+                  "Scan failed; check the logs"
+                  if os.environ["SEMGREP_OUTCOME"] == "failure"
+                  else "No findings"
+              )
+              lines.append(f"| {message} | | | | |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
