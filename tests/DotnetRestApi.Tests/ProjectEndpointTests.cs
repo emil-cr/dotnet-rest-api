@@ -50,16 +50,25 @@ public sealed class ProjectEndpointTests
         client.Authenticate();
 
         var beforeCreate = DateTime.UtcNow;
-        using var created = await client.PostAsJsonAsync(path, Payload(path, "Alpha", "First project"));
+        var createPayload = Payload(path, "Alpha", "First project");
+        createPayload["id"] = "999";
+        createPayload["key"] = "ALPHA";
+        using var created = await client.PostAsJsonAsync(path, createPayload);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         Assert.EndsWith($"{path}/1", created.Headers.Location?.ToString());
-        var createdTimestamp = AssertProject(await created.Content.ReadFromJsonAsync<JsonElement>(), path, "Alpha", "First project");
+        var createdProject = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var createdTimestamp = AssertProject(createdProject, path, "Alpha", "First project");
+        var key = createdProject.GetProperty("key").GetString();
+        Assert.Matches("^[A-Z]{5}$", key!);
+        Assert.Equal("ALPHA", key);
 
         var list = await client.GetFromJsonAsync<JsonElement>(otherPath);
         Assert.Equal(1, list.GetArrayLength());
         var listTimestamp = AssertProject(list[0], otherPath, "Alpha", "First project");
+        Assert.Equal(key, list[0].GetProperty("key").GetString());
         var fetched = await client.GetFromJsonAsync<JsonElement>($"{otherPath}/1");
         var fetchedTimestamp = AssertProject(fetched, otherPath, "Alpha", "First project");
+        Assert.Equal(key, fetched.GetProperty("key").GetString());
         var createdAt = createdTimestamp ?? listTimestamp;
         Assert.NotNull(createdAt);
         Assert.InRange(createdAt.Value, beforeCreate, DateTime.UtcNow);
@@ -67,9 +76,12 @@ public sealed class ProjectEndpointTests
 
         var updatePayload = Payload(otherPath, "alpha", "Updated");
         updatePayload["createdAt"] = DateTime.UtcNow.AddYears(1).ToString("O");
+        updatePayload["key"] = "ZZZZZ";
         using var updated = await client.PutAsJsonAsync($"{otherPath}/1", updatePayload);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
-        var updatedTimestamp = AssertProject(await updated.Content.ReadFromJsonAsync<JsonElement>(), otherPath, "alpha", "Updated");
+        var updatedProject = await updated.Content.ReadFromJsonAsync<JsonElement>();
+        var updatedTimestamp = AssertProject(updatedProject, otherPath, "alpha", "Updated");
+        Assert.Equal(key, updatedProject.GetProperty("key").GetString());
         if (updatedTimestamp.HasValue)
         {
             Assert.Equal(createdAt, updatedTimestamp);
@@ -77,8 +89,23 @@ public sealed class ProjectEndpointTests
         var v2Project = await client.GetFromJsonAsync<JsonElement>("/api/v2/projects/1");
         Assert.Equal(createdAt, AssertProject(v2Project, "/api/v2/projects", "alpha", "Updated"));
 
-        using var second = await client.PostAsJsonAsync(path, Payload(path, "Beta", "Second project"));
+        var updateWithoutKey = Payload(otherPath, "alpha", "Updated");
+        updateWithoutKey.Remove("key");
+        using var updatedWithoutKey = await client.PutAsJsonAsync($"{otherPath}/1", updateWithoutKey);
+        Assert.Equal(HttpStatusCode.OK, updatedWithoutKey.StatusCode);
+        Assert.Equal(key, (await updatedWithoutKey.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("key").GetString());
+
+        var secondPayload = Payload(path, "Beta", "Second project");
+        secondPayload["key"] = "BRAVO";
+        using var second = await client.PostAsJsonAsync(path, secondPayload);
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var secondProject = await second.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("BRAVO", secondProject.GetProperty("key").GetString());
+        var duplicateKeyPayload = Payload(otherPath, "Gamma", "Duplicate key");
+        duplicateKeyPayload["key"] = "ALPHA";
+        using var duplicateKey = await client.PostAsJsonAsync(otherPath, duplicateKeyPayload);
+        Assert.Equal(HttpStatusCode.Conflict, duplicateKey.StatusCode);
+        Assert.Contains("A project with the same key already exists.", await duplicateKey.Content.ReadAsStringAsync());
         using var duplicate = await client.PostAsJsonAsync(path, Payload(path, "ALPHA", "Duplicate"));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
         Assert.Contains("A project with the same name already exists.", await duplicate.Content.ReadAsStringAsync());
@@ -108,6 +135,15 @@ public sealed class ProjectEndpointTests
         var missingDescription = Payload(path, "A", "A");
         missingDescription.Remove("description");
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, missingDescription)).StatusCode);
+        var missingKey = Payload(path, "A", "A");
+        missingKey.Remove("key");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, missingKey)).StatusCode);
+        foreach (var invalidKey in new[] { "", "abcde", "ABCD", "ABCDEF", "ABCD1", "ABCD\n" })
+        {
+            var invalidPayload = Payload(path, "A", "A");
+            invalidPayload["key"] = invalidKey;
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, invalidPayload)).StatusCode);
+        }
         var wrongVersionPath = path.Contains("/v1/") ? "/api/v2/projects" : "/api/v1/projects";
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, Payload(wrongVersionPath, "A", "A"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync($"{path}/1", Payload(path, "", "A"))).StatusCode);
@@ -169,14 +205,14 @@ public sealed class ProjectEndpointTests
     }
 
     private static Dictionary<string, string> Payload(string path, string name, string description) =>
-        new() { [path.Contains("/v1/") ? "displayName" : "name"] = name, ["description"] = description };
+        new() { [path.Contains("/v1/") ? "displayName" : "name"] = name, ["description"] = description, ["key"] = "ABCDE" };
 
     private static DateTime? AssertProject(JsonElement project, string path, string name, string description)
     {
         var isV1 = path.Contains("/v1/");
         var expectedProperties = isV1
-            ? new[] { "description", "displayName", "id" }
-            : new[] { "createdAt", "description", "id", "name" };
+            ? new[] { "description", "displayName", "id", "key" }
+            : new[] { "createdAt", "description", "id", "key", "name" };
         Assert.Equal(expectedProperties, project.EnumerateObject().Select(property => property.Name).OrderBy(property => property, StringComparer.Ordinal));
         Assert.Equal(1, project.GetProperty("id").GetInt32());
         Assert.Equal(name, project.GetProperty(isV1 ? "displayName" : "name").GetString());
@@ -231,10 +267,15 @@ public sealed class ProjectEndpointTests
                 ? throw new InvalidOperationException("Simulated repository failure")
                 : Task.FromResult(projects.GetValueOrDefault(id));
 
-        public Task<ProjectEntity> AddProjectAsync(string name, string description, CancellationToken cancellationToken)
+        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken)
         {
             EnsureUnique(name, null);
-            var project = new ProjectEntity { Id = nextId++, Name = name, Description = description, CreatedAt = DateTime.UtcNow };
+            if (projects.Values.Any(project => project.Key == key))
+            {
+                throw new DuplicateProjectKeyException(new InvalidOperationException("database detail"));
+            }
+            var id = nextId++;
+            var project = new ProjectEntity { Id = id, Key = key, Name = name, Description = description, CreatedAt = DateTime.UtcNow };
             projects.Add(project.Id, project);
             return Task.FromResult(project);
         }

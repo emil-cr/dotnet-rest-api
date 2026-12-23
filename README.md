@@ -156,7 +156,7 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | --- | --- | --- |
 | GET | `/api/v1/projects`, `/api/v2/projects` | All projects |
 | GET | `/api/v1/projects/1`, `/api/v2/projects/1` | Project with ID 1, or HTTP 404 if not found |
-| POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, and `description`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name |
+| POST | `/api/v1/projects`, `/api/v2/projects` | Creates a project (`displayName` in v1, `name` in v2, `description`, and `key`); HTTP 201 with `Location`, 400 if invalid, or 409 for a duplicate name or key |
 | PUT | `/api/v1/projects/1`, `/api/v2/projects/1` | Replaces project 1; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
 | DELETE | `/api/v1/projects/1`, `/api/v2/projects/1` | Deletes project 1; HTTP 204, 404 if not found, or 409 if it has sprints or stories |
 | GET | `/api/v1/projects/1/sprints` | Sprints for project 1; an empty list if it has no sprints, or HTTP 404 if the project does not exist |
@@ -182,8 +182,11 @@ curl http://localhost:5000/openapi/v1.json
 Projects, sprints and stories are stored in PostgreSQL through the business and data projects.
 Project names are unique case-insensitively and limited to 200 characters;
 both the name and description are required. PostgreSQL enforces name uniqueness.
-Both API versions
-operate on the same projects and require authentication. V1 uses `displayName`,
+Both API versions operate on the same projects and require authentication.
+Create requests require a unique `key` of exactly five uppercase letters;
+PostgreSQL generates the ID. Both appear in project responses and remain
+unchanged on updates. The project-key migration assigns random keys to existing
+projects; rolling it back removes those keys. V1 uses `displayName`,
 while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
 The timestamp is immutable.
 Sprints are available only in v1 and require authentication. POST and PUT accept

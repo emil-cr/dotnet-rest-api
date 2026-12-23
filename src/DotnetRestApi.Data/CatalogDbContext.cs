@@ -6,6 +6,7 @@ namespace org.company.data;
 public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbContext(options)
 {
     public const string ProjectNameUniqueIndex = "IX_Projects_NormalizedName";
+    public const string ProjectKeyUniqueIndex = "IX_Projects_Key";
     public const string SprintNameUniqueIndex = "IX_Sprints_ProjectId_NormalizedName";
     public const string SprintProjectForeignKey = "FK_Sprints_Projects_ProjectId";
     public const string StoryProjectForeignKey = "fk_stories_project";
@@ -18,8 +19,11 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var projects = modelBuilder.Entity<ProjectEntity>();
-        projects.ToTable("Projects");
+        projects.ToTable("Projects", table =>
+            table.HasCheckConstraint("CK_Projects_Key", "\"Key\" ~ '^[A-Z]{5}$'"));
         projects.HasKey(project => project.Id);
+        projects.Property(project => project.Key).HasMaxLength(5).IsRequired();
+        projects.HasIndex(project => project.Key).IsUnique().HasDatabaseName(ProjectKeyUniqueIndex);
         projects.Property(project => project.Name).HasMaxLength(200).IsRequired();
         projects.Property(project => project.Description).IsRequired();
         projects.Property(project => project.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");

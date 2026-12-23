@@ -27,9 +27,9 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
         return project;
     }
 
-    public async Task<ProjectEntity> AddProjectAsync(string name, string description, CancellationToken cancellationToken)
+    public async Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken)
     {
-        var project = new ProjectEntity { Name = name, Description = description };
+        var project = new ProjectEntity { Name = name, Description = description, Key = key };
         context.Projects.Add(project);
         await SaveProjectChangesAsync(cancellationToken);
         logger.LogDebug("Inserted project {ProjectId} into PostgreSQL", project.Id);
@@ -88,6 +88,15 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
             })
         {
             throw new DuplicateProjectNameException(exception);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UniqueViolation,
+                ConstraintName: CatalogDbContext.ProjectKeyUniqueIndex
+            })
+        {
+            throw new DuplicateProjectKeyException(exception);
         }
     }
 }
