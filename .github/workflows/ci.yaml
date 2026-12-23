@@ -1,8 +1,11 @@
+---
 name: Build, run tests and create docker image
 
 on:
   push:
   pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
