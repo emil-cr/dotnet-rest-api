@@ -7,27 +7,11 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace org.company.data.Migrations
 {
     /// <inheritdoc />
-    public partial class InitialCreate : Migration
+    public partial class CreateSprints : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.CreateTable(
-                name: "Projects",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Name = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
-                    Description = table.Column<string>(type: "text", nullable: false),
-                    created_at = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
-                    NormalizedName = table.Column<string>(type: "text", nullable: true, computedColumnSql: "lower(\"Name\")", stored: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_Projects", x => x.Id);
-                });
-
             migrationBuilder.CreateTable(
                 name: "Sprints",
                 columns: table => new
@@ -55,12 +39,6 @@ namespace org.company.data.Migrations
                 });
 
             migrationBuilder.CreateIndex(
-                name: "IX_Projects_NormalizedName",
-                table: "Projects",
-                column: "NormalizedName",
-                unique: true);
-
-            migrationBuilder.CreateIndex(
                 name: "IX_Sprints_ProjectId_NormalizedName",
                 table: "Sprints",
                 columns: new[] { "ProjectId", "NormalizedName" },
@@ -72,9 +50,6 @@ namespace org.company.data.Migrations
         {
             migrationBuilder.DropTable(
                 name: "Sprints");
-
-            migrationBuilder.DropTable(
-                name: "Projects");
         }
     }
 }

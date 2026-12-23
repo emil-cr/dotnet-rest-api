@@ -66,7 +66,9 @@ public sealed class SprintRepositoryTests
             .Options);
 
     private static SprintService CreateService(CatalogDbContext context) =>
-        new(new SprintRepository(context, NullLogger<SprintRepository>.Instance), NullLogger<SprintService>.Instance);
+        new(new SprintRepository(context, NullLogger<SprintRepository>.Instance),
+            new ProjectRepository(context, NullLogger<ProjectRepository>.Instance),
+            NullLogger<SprintService>.Instance);
 
     private sealed class FailingSaveChangesInterceptor(DbUpdateException exception) : SaveChangesInterceptor
     {

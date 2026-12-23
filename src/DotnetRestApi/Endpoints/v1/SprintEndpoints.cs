@@ -9,6 +9,16 @@ public static class SprintEndpoints
 {
     public static void MapSprints(this RouteGroupBuilder app)
     {
+        app.MapGet("/projects/{projectId:int}/sprints", async (
+            int projectId, ISprintService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok((await service.GetByProjectIdAsync(projectId, cancellationToken)).Select(ToResponse).ToArray()))
+            .WithTags("Sprints")
+            .WithName("GetProjectSprintsV1")
+            .WithSummary("Get all sprints for a project.")
+            .WithDescription("Returns an empty list if the project has no sprints.")
+            .Produces<Sprint[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         var endpoints = app.MapGroup("/sprints").WithTags("Sprints");
         const string getByIdRoute = "GetSprintByIdV1";
 
