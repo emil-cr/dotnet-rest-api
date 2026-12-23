@@ -52,7 +52,69 @@ reimports the realm and removes changes made through the admin console. Compose
 binds published ports to localhost and is not a production configuration.
 
 Run `podman compose -p dotnet-rest-api down` to stop the services without deleting
-the PostgreSQL and Prometheus data volumes.
+the PostgreSQL, Prometheus, or SonarQube data volumes.
+
+### Local SonarQube analysis
+
+SonarQube Community Build is optional and uses its embedded H2 database and
+named volumes. H2 is intended for local testing, not production, and does not
+support database upgrades. Switching from the previous PostgreSQL configuration
+starts a separate, empty SonarQube database; existing data is not migrated or
+deleted. It is not started with the default Compose services. SonarQube
+requires at least 4 GB of memory for the server; allow additional memory for
+other containers. On Linux, including the VM used by Podman or
+Docker, check SonarQube's [host prerequisites](https://docs.sonarsource.com/sonarqube-community-build/server-installation/server-host-requirements)
+and [Elasticsearch settings](https://docs.sonarsource.com/sonarqube-community-build/server-installation/pre-installation/linux).
+
+From the repository root, start only SonarQube:
+
+```powershell
+$env:POSTGRES_PASSWORD = Read-Host "Local API PostgreSQL password"
+podman compose -p dotnet-rest-api --profile sonarqube up -d sonarqube
+```
+
+Docker users can replace `podman compose` with `docker compose`. Compose also
+requires `POSTGRES_PASSWORD` to resolve the existing API services, even when
+starting only SonarQube. Set `SONAR_PORT` before starting if port 9000 is
+occupied.
+
+Wait for `http://localhost:9000/api/system/status` to report `UP`, then open
+http://localhost:9000. Sign in with the initial `admin` / `admin` credentials
+and change the password when prompted. Create a local project with key
+`dotnet-rest-api` and generate a project analysis token. The server is bound to
+localhost and is intended for local development only.
+
+Install the [.NET scanner](https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/dotnet/installing)
+once (skip installation if it is already installed):
+
+```powershell
+dotnet tool install --global dotnet-sonarscanner --version 12.1.0
+```
+
+With the .NET 10 SDK installed, scan from the repository root. Replace port
+9000 in `sonar.host.url` if `SONAR_PORT` was changed:
+
+<!-- sqa_1871d02b052089d134193e56d037001210a1effd -->
+```powershell
+$token = (New-Object System.Net.NetworkCredential('', (Read-Host "SonarQube token" -AsSecureString))).Password
+try {
+    dotnet sonarscanner begin /k:dotnet-rest-api "/d:sonar.host.url=http://localhost:9000" "/d:sonar.token=$token"
+    if ($LASTEXITCODE -ne 0) { throw "SonarQube begin failed" }
+    dotnet build DotnetRestApi.slnx --configuration Release --no-incremental --disable-build-servers
+    if ($LASTEXITCODE -ne 0) { throw "SonarQube build failed" }
+    dotnet sonarscanner end "/d:sonar.token=$token"
+    if ($LASTEXITCODE -ne 0) { throw "SonarQube end failed" }
+}
+finally {
+    Remove-Variable token -ErrorAction SilentlyContinue
+}
+```
+
+The scanner sends the analysis to the local server. It passes the token as a
+process argument, which other local users may be able to inspect. The scanner
+and its first analysis may download dependencies. Open the project in
+SonarQube after background processing completes to view the results. This
+workflow does not collect test coverage.
 
 ### Metrics
 

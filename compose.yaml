@@ -74,6 +74,19 @@ services:
       api:
         condition: service_started
 
+  sonarqube:
+    image: docker.io/library/sonarqube:26.11.0.134175-community
+    profiles: ["sonarqube"]
+    ports:
+      - "127.0.0.1:${SONAR_PORT:-9000}:9000"
+    volumes:
+      - sonarqube-data:/opt/sonarqube/data
+      - sonarqube-extensions:/opt/sonarqube/extensions
+      - sonarqube-logs:/opt/sonarqube/logs
+      
 volumes:
   postgres-data:
   prometheus-data:
+  sonarqube-data:
+  sonarqube-extensions:
+  sonarqube-logs:
