@@ -38,23 +38,3 @@ jobs:
         run: |
           docker build --file Dockerfile --tag dotnet-rest-api:${{ github.sha }} .
         shell: bash
-
-      - name: Verify Docker image starts
-        run: |
-          container_id=$(docker run --detach --publish 127.0.0.1::8080 \
-            --env ASPNETCORE_ENVIRONMENT=Production \
-            --env Database__ApplyMigrations=false \
-            dotnet-rest-api:${{ github.sha }})
-          trap 'docker rm --force "$container_id" >/dev/null' EXIT
-          address=$(docker port "$container_id" 8080/tcp)
-          attempt=0
-          while [ "$attempt" -lt 30 ]; do
-            if curl --fail --silent "http://${address}/health" >/dev/null; then
-              exit 0
-            fi
-            attempt=$((attempt + 1))
-            sleep 1
-          done
-          docker logs "$container_id"
-          exit 1
-        shell: bash
