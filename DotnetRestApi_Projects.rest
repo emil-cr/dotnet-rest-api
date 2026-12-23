@@ -1,0 +1,56 @@
+@baseUrl = http://localhost:8080
+@keycloakUrl = http://localhost:8081
+@project-key = CDVOS
+@accessToken = {{generateToken.response.body.$.access_token}}
+
+# Run this request first. The alice/alice credentials are for local development only.
+
+### Generate a Keycloak access token
+# @name generateToken
+# @prompt password Client secret for the projects-api Keycloak client
+POST {{keycloakUrl}}/realms/projects-api/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=projects-api&client_secret={{password}}&username=alice&password=alice
+
+### Get all projects
+GET {{baseUrl}}/api/v1/projects
+Authorization: Bearer {{accessToken}}
+
+### Create a project
+POST {{baseUrl}}/api/v1/projects
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+    "displayName": "VOS",
+    "description": "Vehicle operation service",
+    "key": "CDVOS"
+}
+
+### Get project by key
+GET {{baseUrl}}/api/v1/projects/{{project-key}}
+Authorization: Bearer {{accessToken}}
+
+### Get all projects
+GET {{baseUrl}}/api/v2/projects
+Authorization: Bearer {{accessToken}}
+
+### Create a project
+POST {{baseUrl}}/api/v2/projects
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+    "name": "Api Project",
+    "description": "Api project",
+    "key": "APIPR"
+}
+
+### Get project by key
+GET {{baseUrl}}/api/v2/projects/APIPR
+Authorization: Bearer {{accessToken}}
+
+### Delete project by key
+DELETE {{baseUrl}}/api/v2/projects/APIPR
+Authorization: Bearer {{accessToken}}

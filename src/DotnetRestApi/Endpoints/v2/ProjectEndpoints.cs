@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using org.company.api.Endpoints.v2.Models;
 using org.company.business.Services;
 using BusinessProject = org.company.business.Models.Project;
@@ -10,7 +11,7 @@ public static class ProjectEndpoints
     public static void MapProjectsV2(this RouteGroupBuilder app)
     {
         var endpoints = app.MapGroup("/projects").WithTags("Projects");
-        const string getByIdRoute = "GetProjectByIdV2";
+        const string getByKeyRoute = "GetProjectByKeyV2";
 
         endpoints.MapGet("/", async (IProjectService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
@@ -19,11 +20,11 @@ public static class ProjectEndpoints
             .WithSummary("Get all projects.")
             .Produces<Project[]>(StatusCodes.Status200OK);
 
-        endpoints.MapGet("/{id:int}", async (int id, IProjectService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(ToResponse(await service.GetByIdAsync(id, cancellationToken))))
+        endpoints.MapGet("/{project-key}", async ([FromRoute(Name = "project-key")] string projectKey, IProjectService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.GetByKeyAsync(projectKey, cancellationToken))))
             .WithMetadata(new ProjectEndpointMetadata("v2", "get"))
-            .WithName(getByIdRoute)
-            .WithSummary("Get a project by ID.")
+            .WithName(getByKeyRoute)
+            .WithSummary("Get a project by key.")
             .Produces<Project>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -31,7 +32,8 @@ public static class ProjectEndpoints
             ProjectRequest request, IProjectService service, CancellationToken cancellationToken) =>
         {
             var project = await service.CreateAsync(request.Name, request.Description, request.Key, cancellationToken);
-            return TypedResults.CreatedAtRoute(ToResponse(project), getByIdRoute, new { id = project.Id });
+            return TypedResults.CreatedAtRoute(ToResponse(project), getByKeyRoute,
+                new RouteValueDictionary { ["project-key"] = project.Key });
         })
             .WithMetadata(new ProjectEndpointMetadata("v2", "create"))
             .WithName("CreateProjectV2")
@@ -40,9 +42,9 @@ public static class ProjectEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        endpoints.MapPut("/{id:int}", async (
-            int id, ProjectUpdateRequest request, IProjectService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(ToResponse(await service.UpdateAsync(id, request.Name, request.Description, cancellationToken))))
+        endpoints.MapPut("/{project-key}", async (
+            [FromRoute(Name = "project-key")] string projectKey, ProjectUpdateRequest request, IProjectService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.UpdateAsync(projectKey, request.Name, request.Description, cancellationToken))))
             .WithMetadata(new ProjectEndpointMetadata("v2", "update"))
             .WithName("UpdateProjectV2")
             .WithSummary("Update a project.")
@@ -51,9 +53,9 @@ public static class ProjectEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        endpoints.MapDelete("/{id:int}", async (int id, IProjectService service, CancellationToken cancellationToken) =>
+        endpoints.MapDelete("/{project-key}", async ([FromRoute(Name = "project-key")] string projectKey, IProjectService service, CancellationToken cancellationToken) =>
         {
-            await service.DeleteAsync(id, cancellationToken);
+            await service.DeleteAsync(projectKey, cancellationToken);
             return TypedResults.NoContent();
         })
             .WithMetadata(new ProjectEndpointMetadata("v2", "delete"))

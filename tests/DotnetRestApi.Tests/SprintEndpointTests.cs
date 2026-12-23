@@ -75,27 +75,28 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/1/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
         client.Authenticate();
 
-        Assert.Empty((await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/2/sprints"))!);
+        Assert.Empty((await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/BRAVO/sprints"))!);
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("First", "New", 1))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Other project", "Active", 2))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Second", "Closed", 1))).StatusCode);
 
-        var projectSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/1/sprints");
+        var projectSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/ALPHA/sprints");
         Assert.NotNull(projectSprints);
         Assert.Equal(new[]
         {
             new Sprint(1, "First", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "New", 1),
             new Sprint(3, "Second", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Closed", 1)
         }, projectSprints);
-        var otherSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/2/sprints");
+        var otherSprints = await client.GetFromJsonAsync<Sprint[]>("/api/v1/projects/BRAVO/sprints");
         Assert.Equal(2, Assert.Single(otherSprints!).Id);
-        using var missingProject = await client.GetAsync("/api/v1/projects/999/sprints");
+        using var missingProject = await client.GetAsync("/api/v1/projects/NOPEE/sprints");
         Assert.Equal(HttpStatusCode.NotFound, missingProject.StatusCode);
-        Assert.Contains("Project 999 was not found.", await missingProject.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v2/projects/1/sprints")).StatusCode);
+        Assert.Contains("Project NOPEE was not found.", await missingProject.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/1/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v2/projects/ALPHA/sprints")).StatusCode);
         Assert.Equal(3, (await client.GetFromJsonAsync<Sprint[]>("/api/v1/sprints"))!.Length);
     }
 
@@ -123,8 +124,8 @@ public sealed class SprintEndpointTests
     }
 
     [Theory]
-    [InlineData("/api/v1/projects/1")]
-    [InlineData("/api/v2/projects/1")]
+    [InlineData("/api/v1/projects/ALPHA")]
+    [InlineData("/api/v2/projects/ALPHA")]
     public async Task ProjectDeletionReportsSprintConflict(string path)
     {
         await using var app = CreateApplication();
@@ -137,8 +138,8 @@ public sealed class SprintEndpointTests
     }
 
     [Theory]
-    [InlineData("/api/v1/projects/2")]
-    [InlineData("/api/v2/projects/2")]
+    [InlineData("/api/v1/projects/BRAVO")]
+    [InlineData("/api/v2/projects/BRAVO")]
     public async Task ProjectDeletionReportsStoryConflict(string path)
     {
         await using var app = CreateApplication();
@@ -169,12 +170,12 @@ public sealed class SprintEndpointTests
         await using var app = CreateApplication(includeMetrics: true);
         await app.StartAsync();
         using var client = app.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/123456/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects/SECRET/sprints")).StatusCode);
         client.Authenticate();
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/999/sprints")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/1/sprints")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/001/sprints")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/2/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/NOPEE/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/ALPHA/sprints")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects/BRAVO/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/sprints")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("", "New", 1))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/sprints", Payload("Sprint", "New", 1))).StatusCode);
@@ -221,8 +222,8 @@ public sealed class SprintEndpointTests
             && (line.Contains("http_response_status_code=\"401\"", StringComparison.Ordinal)
                 || line.Contains("http_response_status_code=\"404\"", StringComparison.Ordinal)
                 || !line.Contains("sprint_operation=\"list_by_project\"", StringComparison.Ordinal)));
-        Assert.DoesNotContain("project_id=\"123456\"", string.Join('\n', lines));
-        Assert.DoesNotContain("project_id=\"999\"", string.Join('\n', lines));
+        Assert.DoesNotContain("SECRET", string.Join('\n', lines));
+        Assert.DoesNotContain("NOPEE", string.Join('\n', lines));
     }
 
     private static object Payload(string name, string state, int projectId) =>
@@ -337,17 +338,20 @@ public sealed class SprintEndpointTests
 
     private sealed class ProjectWithSprintsStore : IProjectRepository
     {
-        public Task<bool> DeleteProjectAsync(int id, CancellationToken cancellationToken) =>
-            id == 2
+        public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken) =>
+            key == "BRAVO"
                 ? throw new ProjectHasStoriesException(new InvalidOperationException("database detail"))
                 : throw new ProjectHasSprintsException(new InvalidOperationException("database detail"));
 
         public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProjectEntity?> GetProjectByIdAsync(int id, CancellationToken cancellationToken) =>
-            Task.FromResult<ProjectEntity?>(id is 1 or 2
-                ? new ProjectEntity { Id = id, Key = "ABCDE", Name = $"Project {id}", Description = "" }
-                : null);
+        public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult<ProjectEntity?>(key switch
+            {
+                "ALPHA" => new ProjectEntity { Id = 1, Key = key, Name = "Project 1", Description = "" },
+                "BRAVO" => new ProjectEntity { Id = 2, Key = key, Name = "Project 2", Description = "" },
+                _ => null
+            });
         public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProjectEntity?> UpdateProjectAsync(int id, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

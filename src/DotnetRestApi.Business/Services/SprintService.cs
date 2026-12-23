@@ -19,14 +19,14 @@ public sealed class SprintService(
         return sprints.Select(ToModel).ToArray();
     }
 
-    public async Task<IReadOnlyList<Sprint>> GetByProjectIdAsync(int projectId, CancellationToken cancellationToken)
+    public async Task<(int ProjectId, IReadOnlyList<Sprint> Sprints)> GetByProjectKeyAsync(string projectKey, CancellationToken cancellationToken)
     {
-        _ = await projectRepository.GetProjectByIdAsync(projectId, cancellationToken)
-            ?? throw new NotFoundException("Project", projectId);
+        var project = await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
+            ?? throw new NotFoundException("Project", projectKey);
 
-        var sprints = await repository.GetSprintsByProjectIdAsync(projectId, cancellationToken);
-        logger.LogInformation("Retrieved {SprintCount} sprints for project {ProjectId}", sprints.Count, projectId);
-        return sprints.Select(ToModel).ToArray();
+        var sprints = await repository.GetSprintsByProjectIdAsync(project.Id, cancellationToken);
+        logger.LogInformation("Retrieved {SprintCount} sprints for project {ProjectId}", sprints.Count, project.Id);
+        return (project.Id, sprints.Select(ToModel).ToArray());
     }
 
     public async Task<Sprint> GetByIdAsync(int id, CancellationToken cancellationToken)

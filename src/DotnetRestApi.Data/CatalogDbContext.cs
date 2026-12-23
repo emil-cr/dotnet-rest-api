@@ -60,7 +60,9 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         stories.Property(story => story.Id).HasColumnName("id").UseIdentityAlwaysColumn();
         stories.Property(story => story.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
         stories.Property(story => story.Description).HasColumnName("description").IsRequired();
-        stories.Property(story => story.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("New").IsRequired();
+        stories.Property(story => story.Status).HasColumnName("status").HasMaxLength(20)
+            .HasConversion(status => StoryStatusValues.Format(status), value => StoryStatusValues.Parse(value))
+            .HasDefaultValue(StoryStatus.New).IsRequired();
         stories.Property(story => story.ProjectId).HasColumnName("project_id");
         stories.Property(story => story.SprintId).HasColumnName("sprint_id");
         stories.Property(story => story.StoryPoints).HasColumnName("story_points");

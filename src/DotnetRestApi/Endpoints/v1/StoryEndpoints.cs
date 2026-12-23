@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using org.company.api.Endpoints.v1.Models;
 using org.company.business.Services;
 using BusinessStory = org.company.business.Models.Story;
@@ -9,52 +10,74 @@ public static class StoryEndpoints
 {
     public static void MapStories(this RouteGroupBuilder app)
     {
-        var endpoints = app.MapGroup("/stories").WithTags("Stories");
+        var endpoints = app.MapGroup("/projects/{project-key}/stories").WithTags("Stories");
         const string getByIdRoute = "GetStoryByIdV1";
 
-        endpoints.MapGet("/", async (IStoryService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok((await service.GetAllAsync(cancellationToken)).Select(ToResponse).ToArray()))
+        endpoints.MapGet("/", async ([FromRoute(Name = "project-key")] string projectKey, IStoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok((await service.GetAllAsync(projectKey, cancellationToken)).Select(ToResponse).ToArray()))
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "list"))
             .WithName("GetStoriesV1")
-            .WithSummary("Get all stories.")
-            .Produces<Story[]>(StatusCodes.Status200OK);
+            .WithSummary("Get all stories for a project.")
+            .Produces<Story[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
-        endpoints.MapGet("/{id:int}", async (int id, IStoryService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(ToResponse(await service.GetByIdAsync(id, cancellationToken))))
+        endpoints.MapGet("/{id:int}", async ([FromRoute(Name = "project-key")] string projectKey, int id, IStoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.GetByIdAsync(projectKey, id, cancellationToken))))
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "get"))
             .WithName(getByIdRoute)
             .WithSummary("Get a story by ID.")
             .Produces<Story>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        endpoints.MapPost("/", async Task<CreatedAtRoute<Story>> (
-            StoryRequest request, IStoryService service, CancellationToken cancellationToken) =>
+        endpoints.MapPost("/", async Task<Results<CreatedAtRoute<Story>, ValidationProblem>> (
+            [FromRoute(Name = "project-key")] string projectKey, StoryRequest request, IStoryService service, CancellationToken cancellationToken) =>
         {
-            var story = await service.CreateAsync(request.Name, request.Description, request.Status,
-                request.ProjectId, request.SprintId, request.StoryPoints, cancellationToken);
-            return TypedResults.CreatedAtRoute(ToResponse(story), getByIdRoute, new { id = story.Id });
+            if (!TryPrefixName(projectKey, request.Name, out var name))
+            {
+                return NameTooLong();
+            }
+            var story = await service.CreateAsync(projectKey, name, request.Description, request.StoryPoints, cancellationToken);
+            return TypedResults.CreatedAtRoute(ToResponse(story), getByIdRoute,
+                new RouteValueDictionary { ["project-key"] = projectKey, ["id"] = story.Id });
         })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "create"))
             .WithName("CreateStoryV1")
             .WithSummary("Create a story.")
-            .WithDescription("The optional sprint must belong to the project. Status defaults to New.")
+            .WithDescription("The project key is prefixed to the name. New stories have status New and no sprint.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        endpoints.MapPut("/{id:int}", async (
-            int id, StoryRequest request, IStoryService service, CancellationToken cancellationToken) =>
-            TypedResults.Ok(ToResponse(await service.UpdateAsync(id, request.Name, request.Description, request.Status,
-                request.ProjectId, request.SprintId, request.StoryPoints, cancellationToken))))
+        endpoints.MapPut("/{id:int}", async Task<Results<Ok<Story>, ValidationProblem>> (
+            [FromRoute(Name = "project-key")] string projectKey, int id, StoryRequest request, IStoryService service, CancellationToken cancellationToken) =>
+        {
+            if (!TryPrefixName(projectKey, request.Name, out var name))
+            {
+                return NameTooLong();
+            }
+            return TypedResults.Ok(ToResponse(await service.UpdateAsync(projectKey, id, name, request.Description,
+                request.StoryPoints, cancellationToken)));
+        })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
             .WithName("UpdateStoryV1")
             .WithSummary("Replace a story.")
-            .WithDescription("The optional sprint must belong to the project. Status defaults to New.")
+            .WithDescription("Replaces the name, description, and story points. The project, sprint, and status cannot be changed.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        endpoints.MapDelete("/{id:int}", async (int id, IStoryService service, CancellationToken cancellationToken) =>
+        endpoints.MapPatch("/{id:int}/status", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, StoryStatusRequest request, IStoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.UpdateStatusAsync(projectKey, id, request.Status, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
+            .WithName("UpdateStoryStatusV1")
+            .WithSummary("Change a story's status.")
+            .WithDescription("Allowed transitions: New to In preparation, In preparation to Development, Development to Test, and Test to Completed.")
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        endpoints.MapDelete("/{id:int}", async ([FromRoute(Name = "project-key")] string projectKey, int id, IStoryService service, CancellationToken cancellationToken) =>
         {
-            await service.DeleteAsync(id, cancellationToken);
+            await service.DeleteAsync(projectKey, id, cancellationToken);
             return TypedResults.NoContent();
         })
             .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "delete"))
@@ -65,4 +88,17 @@ public static class StoryEndpoints
 
     private static Story ToResponse(BusinessStory story) =>
         new(story.Id, story.Name, story.Description, story.Status, story.ProjectId, story.SprintId, story.StoryPoints);
+
+    private static bool TryPrefixName(string projectKey, string name, out string prefixedName)
+    {
+        var prefix = $"{projectKey}: ";
+        prefixedName = name.StartsWith(prefix, StringComparison.Ordinal) ? name : prefix + name;
+        return prefixedName.Length <= 200;
+    }
+
+    private static ValidationProblem NameTooLong() =>
+        TypedResults.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["name"] = ["The story name must be at most 200 characters including the project key prefix."]
+        });
 }

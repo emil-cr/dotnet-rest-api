@@ -7,28 +7,34 @@ using org.company.data.Repositories;
 
 namespace org.company.business.Services;
 
-public sealed class StoryService(IStoryRepository repository, ILogger<StoryService> logger) : IStoryService
+public sealed class StoryService(
+    IStoryRepository repository,
+    IProjectRepository projectRepository,
+    ILogger<StoryService> logger) : IStoryService
 {
-    public async Task<IReadOnlyList<Story>> GetAllAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<Story>> GetAllAsync(string projectKey, CancellationToken cancellationToken)
     {
-        var stories = await repository.GetStoriesAsync(cancellationToken);
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var stories = await repository.GetStoriesAsync(projectId, cancellationToken);
         logger.LogInformation("Retrieved {StoryCount} stories", stories.Count);
         return stories.Select(ToModel).ToArray();
     }
 
-    public async Task<Story> GetByIdAsync(int id, CancellationToken cancellationToken)
+    public async Task<Story> GetByIdAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
-        var story = await repository.GetStoryByIdAsync(id, cancellationToken)
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var story = await repository.GetStoryByIdAsync(projectId, id, cancellationToken)
             ?? throw new NotFoundException("Story", id);
         return ToModel(story);
     }
 
     public async Task<Story> CreateAsync(
-        string name, string description, string status, int projectId, int? sprintId, int? storyPoints, CancellationToken cancellationToken)
+        string projectKey, string name, string description, int? storyPoints, CancellationToken cancellationToken)
     {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var story = await repository.AddStoryAsync(ToEntity(name, description, status, projectId, sprintId, storyPoints), cancellationToken);
+            var story = await repository.AddStoryAsync(ToEntity(name, description, StoryStatus.New, projectId, null, storyPoints), cancellationToken);
             logger.LogInformation("Created story {StoryId}", story.Id);
             return ToModel(story);
         }
@@ -43,12 +49,13 @@ public sealed class StoryService(IStoryRepository repository, ILogger<StoryServi
     }
 
     public async Task<Story> UpdateAsync(
-        int id, string name, string description, string status, int projectId, int? sprintId, int? storyPoints, CancellationToken cancellationToken)
+        string projectKey, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken)
     {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
             var story = await repository.UpdateStoryAsync(
-                id, ToEntity(name, description, status, projectId, sprintId, storyPoints), cancellationToken)
+                projectId, id, name, description, storyPoints, cancellationToken)
                 ?? throw new NotFoundException("Story", id);
             logger.LogInformation("Updated story {StoryId}", id);
             return ToModel(story);
@@ -63,18 +70,56 @@ public sealed class StoryService(IStoryRepository repository, ILogger<StoryServi
         }
     }
 
-    public async Task DeleteAsync(int id, CancellationToken cancellationToken)
+    public async Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
-        if (!await repository.DeleteStoryAsync(id, cancellationToken))
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        if (!await repository.DeleteStoryAsync(projectId, id, cancellationToken))
         {
             throw new NotFoundException("Story", id);
         }
         logger.LogInformation("Deleted story {StoryId}", id);
     }
 
-    private static StoryEntity ToEntity(string name, string description, string status, int projectId, int? sprintId, int? storyPoints) =>
+    public async Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken)
+    {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        var story = await repository.GetStoryByIdAsync(projectId, id, cancellationToken)
+            ?? throw new NotFoundException("Story", id);
+
+        var allowed = StoryStatusValues.TryParse(status, out var targetStatus) && (story.Status, targetStatus) switch
+        {
+            (StoryStatus.New, StoryStatus.InPreparation) => true,
+            (StoryStatus.InPreparation, StoryStatus.Development) => true,
+            (StoryStatus.Development, StoryStatus.Test) => true,
+            (StoryStatus.Test, StoryStatus.Completed) => true,
+            _ => false
+        };
+        if (!allowed)
+        {
+            throw new ConflictException($"Cannot change story status from '{StoryStatusValues.Format(story.Status)}' to '{status}'.");
+        }
+
+        if (!await repository.UpdateStoryStatusAsync(projectId, id, story.Status, targetStatus, cancellationToken))
+        {
+            if (await repository.GetStoryByIdAsync(projectId, id, cancellationToken) is null)
+            {
+                throw new NotFoundException("Story", id);
+            }
+            throw new ConflictException("Story status changed concurrently; retry the request.");
+        }
+
+        story.Status = targetStatus;
+        logger.LogInformation("Updated status of story {StoryId}", id);
+        return ToModel(story);
+    }
+
+    private async Task<int> GetProjectIdAsync(string projectKey, CancellationToken cancellationToken) =>
+        (await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
+            ?? throw new NotFoundException("Project", projectKey)).Id;
+
+    private static StoryEntity ToEntity(string name, string description, StoryStatus status, int projectId, int? sprintId, int? storyPoints) =>
         new() { Name = name, Description = description, Status = status, ProjectId = projectId, SprintId = sprintId, StoryPoints = storyPoints };
 
     private static Story ToModel(StoryEntity story) =>
-        new(story.Id, story.Name, story.Description, story.Status, story.ProjectId, story.SprintId, story.StoryPoints);
+        new(story.Id, story.Name, story.Description, StoryStatusValues.Format(story.Status), story.ProjectId, story.SprintId, story.StoryPoints);
 }
