@@ -8,7 +8,7 @@ updates:
     open-pull-requests-limit: 3
     labels:
       - dependencies
-      - dotnet 
+      - dotnet
 
   - package-ecosystem: docker
     directory: /
