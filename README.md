@@ -549,14 +549,36 @@ For project creation, the business service constructs a `ProjectEntity` and pass
 it to `AddProjectAsync`; the repository persists and returns that entity.
 For sprint creation, the business service constructs a `SprintEntity` with the
 resolved project ID and `New` state, and passes it to `AddSprintAsync` to persist.
-`SprintService` resolves projects through `IProjectService`, which handles
+`SprintService` and `StoryService` resolve projects through `IProjectService`, which handles
 project lookup and missing-project errors.
+`StoryService` resolves sprint lookups through `ISprintService`, which handles
+project scoping and missing-sprint errors.
+`CloseSprintStoriesAsync` and `MakeReadySprintStoriesAsync` validate the
+project-scoped sprint and set its stories to `Closed` or `Ready`, respectively.
+They preserve other story fields and do not modify other sprints' stories.
+The Kafka listener uses their project-ID overloads, which return the number of
+stories changed and skip stories already in the target status. Replayed events
+and events with no matching stories therefore report zero updates.
 For sprint updates, the business service retrieves the project-scoped sprint and
 changes its name and dates before passing it to `UpdateSprintAsync`. Like project
 updates, the repository tracks, saves, and returns the supplied entity. Sprint
 state is excluded from metadata updates so activation and closure cannot be overwritten;
 activation and closure explicitly opt in to saving state with `updateState: true`.
 The returned entity is not reloaded after saving.
+For story updates, the business service retrieves the project-scoped story and
+changes its name, description, and story points before passing the `StoryEntity`
+to `UpdateStoryAsync`. The repository saves and returns that same entity without
+reloading it. Status and sprint assignment are excluded from metadata updates
+so concurrent workflow changes are preserved.
+Workflow calls to `UpdateStoryAsync` explicitly select status or sprint assignment
+and supply the previously read value. These conditional writes change only that
+field; conflicting manual updates return HTTP 409.
+`StoryService.UpdateSprintAsync` owns assignment validation and mutation and
+uses `ISprintService` to check the sprint. There is no explicit transaction
+spanning lookups, validation, and saving, so row locks are not held across
+the assignment workflow.
+Conditional assignment updates still prevent concurrent requests from silently
+overwriting each other's assignments.
 For project updates, the business service looks up the project by key, reports
 missing projects, and changes its name and description. `UpdateProjectAsync`
 only persists and returns the supplied `ProjectEntity`.

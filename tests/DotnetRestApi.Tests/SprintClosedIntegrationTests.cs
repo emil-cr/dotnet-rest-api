@@ -109,6 +109,140 @@ public sealed class SprintClosedIntegrationTests
     }
 
     [SprintClosedInfrastructureFact]
+    public async Task StoryEntityUpdatesPreserveConcurrentStatusAndSprintAssignmentChanges()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var sprints = new[] { "Original assignment", "Concurrent assignment" }.Select(name => new SprintEntity
+        {
+            Name = name, ProjectId = 1, State = SprintState.New,
+            StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+        }).ToArray();
+        context.Sprints.AddRange(sprints);
+        await context.SaveChangesAsync();
+        var repository = new StoryRepository(context, NullLogger<StoryRepository>.Instance);
+        var story = await repository.AddStoryAsync(new StoryEntity
+        {
+            Name = "Editable story", Description = "Original details", ProjectId = 1,
+            SprintId = sprints[0].Id, Status = StoryStatus.New, StoryPoints = 8
+        }, CancellationToken.None);
+        var entity = await repository.GetStoryByIdAsync(1, story.Id, CancellationToken.None);
+        Assert.NotNull(entity);
+        entity.Name = "Renamed story";
+        entity.Description = "Updated details";
+        entity.StoryPoints = null;
+        Assert.Equal(1, await context.Stories.Where(item => item.ProjectId == 1 && item.Id == story.Id)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.Status, StoryStatus.Ready)
+                .SetProperty(item => item.SprintId, sprints[1].Id)));
+
+        await using var updateContext = database.CreateContext();
+        var updateRepository = new StoryRepository(updateContext, NullLogger<StoryRepository>.Instance);
+        var updated = await updateRepository.UpdateStoryAsync(entity, CancellationToken.None);
+        Assert.Same(entity, updated);
+        var stored = await updateRepository.GetStoryByIdAsync(1, story.Id, CancellationToken.None);
+        Assert.NotNull(stored);
+        Assert.Equal(StoryStatus.Ready, stored.Status);
+        Assert.Equal(sprints[1].Id, stored.SprintId);
+        Assert.Equal(entity.Name, stored.Name);
+        Assert.Equal(entity.Description, stored.Description);
+        Assert.Null(stored.StoryPoints);
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task StoryServiceRejectsConcurrentAssignmentsAndUnassigningFromClosedSprint()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var sprints = new[] { "First assignment", "Second assignment" }.Select(name => new SprintEntity
+        {
+            Name = name, ProjectId = 1, State = SprintState.New,
+            StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+        }).ToArray();
+        context.Sprints.AddRange(sprints);
+        await context.SaveChangesAsync();
+        var story = new StoryEntity
+        {
+            Name = "Assignable story", Description = "Preserve details",
+            ProjectId = 1, Status = StoryStatus.Development, StoryPoints = 8
+        };
+        context.Stories.Add(story);
+        await context.SaveChangesAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBusinessServices(database.ConnectionString);
+        services.AddSingleton<ISprintStateChangedPublisher, TestSprintStateChangedPublisher>();
+        await using var provider = services.BuildServiceProvider();
+
+        async Task<Exception?> AssignAsync(int sprintId)
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<IStoryService>();
+            return await Record.ExceptionAsync(() => service.UpdateSprintAsync("DFPRJ", story.Id, sprintId, CancellationToken.None));
+        }
+
+        var outcomes = await Task.WhenAll(sprints.Select(sprint => AssignAsync(sprint.Id)));
+        Assert.Single(outcomes, outcome => outcome is null);
+        Assert.IsType<ConflictException>(Assert.Single(outcomes, outcome => outcome is not null));
+        var stored = await context.Stories.AsNoTracking().SingleAsync(item => item.Id == story.Id);
+        Assert.Contains(stored.SprintId, sprints.Select(sprint => (int?)sprint.Id));
+        Assert.Equal((story.Name, story.Description, story.Status, story.StoryPoints),
+            (stored.Name, stored.Description, stored.Status, stored.StoryPoints));
+        Assert.Equal(1, await context.Sprints.Where(item => item.Id == stored.SprintId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, SprintState.Closed)));
+
+        await using var scope = provider.CreateAsyncScope();
+        var storyService = scope.ServiceProvider.GetRequiredService<IStoryService>();
+        var unchanged = await storyService.UpdateSprintAsync("DFPRJ", story.Id, stored.SprintId, CancellationToken.None);
+        Assert.Equal(stored.SprintId, unchanged.SprintId);
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            storyService.UpdateSprintAsync("DFPRJ", story.Id, null, CancellationToken.None));
+        Assert.Equal(stored.SprintId, await context.Stories.AsNoTracking()
+            .Where(item => item.Id == story.Id).Select(item => item.SprintId).SingleAsync());
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task StoryStatusUpdatesPreserveConcurrentMetadataAndRejectStaleTransitions()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var sprint = new SprintEntity
+        {
+            Name = "Assigned sprint", ProjectId = 1, State = SprintState.New,
+            StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+        };
+        context.Sprints.Add(sprint);
+        var story = new StoryEntity
+        {
+            Name = "Original", Description = "Original details", ProjectId = 1, Status = StoryStatus.New, StoryPoints = 3
+        };
+        context.Stories.Add(story);
+        await context.SaveChangesAsync();
+        await using var updateContext = database.CreateContext();
+        var repository = new StoryRepository(updateContext, NullLogger<StoryRepository>.Instance);
+        var entity = (await repository.GetStoryByIdAsync(1, story.Id, CancellationToken.None))!;
+        await context.Stories.Where(item => item.Id == story.Id).ExecuteUpdateAsync(setters => setters
+            .SetProperty(item => item.Name, "Concurrent name")
+            .SetProperty(item => item.Description, "Concurrent details")
+            .SetProperty(item => item.StoryPoints, 8)
+            .SetProperty(item => item.SprintId, sprint.Id));
+
+        entity.Status = StoryStatus.InPreparation;
+        Assert.Same(entity, await repository.UpdateStoryAsync(entity, CancellationToken.None, expectedStatus: StoryStatus.New));
+        var stored = await context.Stories.AsNoTracking().SingleAsync(item => item.Id == story.Id);
+        Assert.Equal(("Concurrent name", "Concurrent details", (int?)8, (int?)sprint.Id, StoryStatus.InPreparation),
+            (stored.Name, stored.Description, stored.StoryPoints, stored.SprintId, stored.Status));
+
+        await context.Stories.Where(item => item.Id == story.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, StoryStatus.Closed));
+        entity.Status = StoryStatus.Ready;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+            repository.UpdateStoryAsync(entity, CancellationToken.None, expectedStatus: StoryStatus.InPreparation));
+        Assert.Equal(StoryStatus.Closed, await context.Stories.AsNoTracking()
+            .Where(item => item.Id == story.Id).Select(item => item.Status).SingleAsync());
+    }
+
+    [SprintClosedInfrastructureFact]
     public async Task ProjectDeletionPrechecksAreScopedAndForeignKeysRemainEnforced()
     {
         await using var database = await TestDatabase.CreateAsync();

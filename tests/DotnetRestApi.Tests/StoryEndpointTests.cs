@@ -10,6 +10,8 @@ using org.company.api;
 using org.company.api.Endpoints.v1;
 using org.company.api.Endpoints.v1.Models;
 using org.company.api.Middleware;
+using org.company.business.Exceptions;
+using org.company.business.Messaging;
 using org.company.business.Services;
 using org.company.data.Entities;
 using org.company.data.Exceptions;
@@ -20,6 +22,94 @@ namespace org.company.tests;
 
 public sealed class StoryEndpointTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BulkSprintStoryUpdatesAreScopedAndPreserveOtherFields(bool close)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        var repository = app.Services.GetRequiredService<IStoryRepository>();
+        var stories = new List<StoryEntity>();
+        foreach (var status in Enum.GetValues<StoryStatus>())
+        {
+            stories.Add(await repository.AddStoryAsync(new StoryEntity
+            {
+                Name = $"Story {status}", Description = "Preserve details", ProjectId = 1,
+                SprintId = 10, Status = status, StoryPoints = 8
+            }, CancellationToken.None));
+        }
+        foreach (var (projectId, sprintId) in new (int, int?)[] { (1, 12), (1, null), (2, 20) })
+        {
+            var story = await repository.AddStoryAsync(new StoryEntity
+            {
+                Name = "Other story", Description = "Preserve details",
+                ProjectId = projectId, Status = StoryStatus.Test, StoryPoints = 3
+            }, CancellationToken.None);
+            story.SprintId = sprintId;
+            stories.Add(story);
+        }
+        var before = stories.Select(story => (
+            story.Id, story.Name, story.Description, story.ProjectId, story.SprintId, story.Status, story.StoryPoints)).ToArray();
+        await using var scope = app.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IStoryService>();
+        var target = close ? StoryStatus.Closed : StoryStatus.Ready;
+        var changed = close
+            ? await service.CloseSprintStoriesAsync(1, 10, CancellationToken.None)
+            : await service.MakeReadySprintStoriesAsync(1, 10, CancellationToken.None);
+        Assert.Equal(before.Count(story => story.ProjectId == 1 && story.SprintId == 10 && story.Status != target), changed);
+        Assert.Equal(0, close
+            ? await service.CloseSprintStoriesAsync(2, 10, CancellationToken.None)
+            : await service.MakeReadySprintStoriesAsync(2, 10, CancellationToken.None));
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (close)
+                await service.CloseSprintStoriesAsync("ALPHA", 10, CancellationToken.None);
+            else
+                await service.MakeReadySprintStoriesAsync("ALPHA", 10, CancellationToken.None);
+
+            foreach (var expected in before)
+            {
+                var actual = await repository.GetStoryByIdAsync(expected.ProjectId, expected.Id, CancellationToken.None);
+                Assert.NotNull(actual);
+                Assert.Equal(expected.ProjectId == 1 && expected.SprintId == 10 ? target : expected.Status, actual.Status);
+                Assert.Equal((expected.Id, expected.Name, expected.Description, expected.ProjectId, expected.SprintId, expected.StoryPoints),
+                    (actual.Id, actual.Name, actual.Description, actual.ProjectId, actual.SprintId, actual.StoryPoints));
+            }
+            Assert.Equal(0, close
+                ? await service.CloseSprintStoriesAsync(1, 10, CancellationToken.None)
+                : await service.MakeReadySprintStoriesAsync(1, 10, CancellationToken.None));
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "NOPEE", 10, "Project")]
+    [InlineData(false, "NOPEE", 10, "Project")]
+    [InlineData(true, "ALPHA", 99, "Sprint")]
+    [InlineData(false, "ALPHA", 99, "Sprint")]
+    [InlineData(true, "BRAVO", 10, "Sprint")]
+    [InlineData(false, "BRAVO", 10, "Sprint")]
+    public async Task BulkSprintStoryUpdatesRejectMissingOrWrongProjectSprints(bool close, string projectKey, int sprintId, string resource)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        var repository = app.Services.GetRequiredService<IStoryRepository>();
+        var story = await repository.AddStoryAsync(new StoryEntity
+        {
+            Name = "Story", Description = "", ProjectId = 1, SprintId = 10, Status = StoryStatus.Development
+        }, CancellationToken.None);
+        await using var scope = app.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<IStoryService>();
+
+        var exception = await Assert.ThrowsAsync<NotFoundException>(() => close
+            ? service.CloseSprintStoriesAsync(projectKey, sprintId, CancellationToken.None)
+            : service.MakeReadySprintStoriesAsync(projectKey, sprintId, CancellationToken.None));
+
+        Assert.Equal(resource, exception.Resource);
+        Assert.Equal(StoryStatus.Development, (await repository.GetStoryByIdAsync(1, story.Id, CancellationToken.None))!.Status);
+    }
+
     [Theory]
     [InlineData(10)]
     [InlineData(11)]
@@ -538,6 +628,9 @@ public sealed class StoryEndpointTests
         builder.Services.AddSingleton<IStoryRepository>(provider => provider.GetRequiredService<StoryStore>());
         builder.Services.AddSingleton<ISprintRepository>(provider => provider.GetRequiredService<StoryStore>());
         builder.Services.AddSingleton<IProjectRepository, StoryProjects>();
+        builder.Services.AddScoped<IProjectService, ProjectService>();
+        builder.Services.AddSingleton<ISprintStateChangedPublisher, TestSprintStateChangedPublisher>();
+        builder.Services.AddScoped<ISprintService, SprintService>();
         builder.Services.AddScoped<IStoryService, StoryService>();
         var app = builder.Build();
         app.UseExceptionHandler();
@@ -571,11 +664,22 @@ public sealed class StoryEndpointTests
             Task.FromResult<IReadOnlyList<StoryEntity>>(stories.Values.Where(story => story.ProjectId == projectId).OrderBy(story => story.Id).ToArray());
 
         public Task<StoryEntity?> GetStoryByIdAsync(int projectId, int id, CancellationToken cancellationToken) =>
-            Task.FromResult(stories.TryGetValue(id, out var story) && story.ProjectId == projectId ? story : null);
+            Task.FromResult(stories.TryGetValue(id, out var story) && story.ProjectId == projectId
+                ? new StoryEntity
+                {
+                    Id = story.Id, Name = story.Name, Description = story.Description,
+                    ProjectId = story.ProjectId, SprintId = story.SprintId, Status = story.Status, StoryPoints = story.StoryPoints
+                }
+                : null);
 
         public Task<IReadOnlyList<StoryEntity>> GetStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<StoryEntity>>(stories.Values
-                .Where(story => story.ProjectId == projectId && story.SprintId == sprintId).OrderBy(story => story.Id).ToArray());
+                .Where(story => story.ProjectId == projectId && story.SprintId == sprintId).OrderBy(story => story.Id)
+                .Select(story => new StoryEntity
+                {
+                    Id = story.Id, Name = story.Name, Description = story.Description,
+                    ProjectId = story.ProjectId, SprintId = story.SprintId, Status = story.Status, StoryPoints = story.StoryPoints
+                }).ToArray());
 
         public Task<SprintEntity?> GetSprintByIdAsync(int projectId, int id, CancellationToken cancellationToken) =>
             Task.FromResult(sprints.TryGetValue(id, out var sprint) && sprint.ProjectId == projectId
@@ -601,55 +705,37 @@ public sealed class StoryEndpointTests
             return Task.FromResult(story);
         }
 
-        public Task<StoryEntity?> UpdateStoryAsync(
-            int projectId, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken)
+        public Task<StoryEntity> UpdateStoryAsync(StoryEntity story, CancellationToken cancellationToken,
+            StoryStatus? expectedStatus = null, bool updateSprint = false, int? expectedSprintId = null)
         {
-            if (!stories.TryGetValue(id, out var existing) || existing.ProjectId != projectId)
+            cancellationToken.ThrowIfCancellationRequested();
+            var existing = stories[story.Id];
+            if (expectedStatus.HasValue)
             {
-                return Task.FromResult<StoryEntity?>(null);
+                BeforeStatusUpdate?.Invoke();
+                if (existing.Status != expectedStatus)
+                    throw new Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException();
+                existing.Status = story.Status;
+                return Task.FromResult(story);
             }
-            existing.Name = name;
-            existing.Description = description;
-            existing.StoryPoints = storyPoints;
-            return Task.FromResult<StoryEntity?>(existing);
+            if (updateSprint)
+            {
+                if (existing.SprintId != expectedSprintId)
+                    throw new Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException();
+                existing.SprintId = story.SprintId;
+                return Task.FromResult(story);
+            }
+            existing.Name = story.Name;
+            existing.Description = story.Description;
+            existing.StoryPoints = story.StoryPoints;
+            return Task.FromResult(story);
         }
 
         public Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) =>
             Task.FromResult(stories.TryGetValue(id, out var story) && story.ProjectId == projectId && stories.Remove(id));
 
-        public Task<(StoryEntity? Story, StorySprintAssignmentError Error)> UpdateStorySprintAsync(
-            int projectId, int id, int? sprintId, CancellationToken cancellationToken)
-        {
-            if (!stories.TryGetValue(id, out var story) || story.ProjectId != projectId)
-                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.StoryNotFound));
-            if (story.SprintId == sprintId)
-                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((story, StorySprintAssignmentError.None));
-            if (story.SprintId is not null && sprintId is not null)
-                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.AlreadyAssigned));
-            var affectedSprintId = story.SprintId ?? sprintId!.Value;
-            if (!sprints.TryGetValue(affectedSprintId, out var sprint) || sprint.ProjectId != projectId)
-                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.SprintNotFound));
-            if (sprint.State == "Closed")
-                return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((null, StorySprintAssignmentError.SprintClosed));
-            story.SprintId = sprintId;
-            return Task.FromResult<(StoryEntity?, StorySprintAssignmentError)>((story, StorySprintAssignmentError.None));
-        }
-
-        public Task<bool> UpdateStoryStatusAsync(int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken)
-        {
-            BeforeStatusUpdate?.Invoke();
-            if (!stories.TryGetValue(id, out var story) || story.ProjectId != projectId || story.Status != expectedStatus)
-            {
-                return Task.FromResult(false);
-            }
-            story.Status = status;
-            return Task.FromResult(true);
-        }
-
-        public Task<int> CloseStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
-        public Task<int> ReadyStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+        public Task<StoryEntity?> GetStoryForUpdateAsync(int projectId, int id, CancellationToken cancellationToken) =>
+            GetStoryByIdAsync(projectId, id, cancellationToken);
 
         private static void Validate(StoryEntity story)
         {
