@@ -28,8 +28,7 @@ public sealed class ProjectEndpointTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBusinessServices("Host=localhost;Database=unused;Username=unused");
-        services.AddSingleton<ISprintClosedPublisher, TestSprintClosedPublisher>();
-        services.AddSingleton<ISprintActivatedPublisher, TestSprintActivatedPublisher>();
+        services.AddSingleton<ISprintStateChangedPublisher, TestSprintStateChangedPublisher>();
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateOnBuild = true,

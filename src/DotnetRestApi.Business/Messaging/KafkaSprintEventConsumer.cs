@@ -17,7 +17,7 @@ public abstract class KafkaSprintEventConsumer<TEvent>(
     KafkaMetrics metrics) : BackgroundService where TEvent : class
 {
     protected abstract bool IsValid(TEvent message);
-    protected abstract Task<int> UpdateStoriesAsync(IStoryRepository repository, TEvent message, CancellationToken cancellationToken);
+    protected abstract Task<int> ProcessEventAsync(IStoryRepository repository, TEvent message, CancellationToken cancellationToken);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -52,7 +52,7 @@ public abstract class KafkaSprintEventConsumer<TEvent>(
                     await using (var scope = scopeFactory.CreateAsyncScope())
                     {
                         var repository = scope.ServiceProvider.GetRequiredService<IStoryRepository>();
-                        updated = await UpdateStoriesAsync(repository, message, stoppingToken);
+                        updated = await ProcessEventAsync(repository, message, stoppingToken);
                         metrics.RecordStoriesUpdated(topic, group, typeof(TEvent).Name, updated);
                     }
                     phase = "commit";

@@ -179,7 +179,7 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync(path + "/state", new { state = "Active" })).StatusCode);
         Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>(path))!.State);
-        Assert.Empty(Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>()).Messages);
+        Assert.Empty(Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>()).Messages);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsync(path + "/close", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync(path + "/activate", null)).StatusCode);
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
@@ -214,7 +214,8 @@ public sealed class SprintEndpointTests
 
         Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
-        Assert.Empty(Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>()).Messages);
+        Assert.DoesNotContain(Assert.IsType<TestSprintStateChangedPublisher>(
+            app.Services.GetRequiredService<ISprintStateChangedPublisher>()).Messages, message => message.NewState == SprintState.Closed);
 
         using var closed = await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/close", null);
         Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
@@ -232,7 +233,7 @@ public sealed class SprintEndpointTests
         client.Authenticate();
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
         const string path = "/api/v1/projects/ALPHA/sprints/1";
-        var publisher = Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>());
+        var publisher = Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>());
 
         Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync(path + "/activate", null)).StatusCode);
         Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>(path))!.State);
@@ -250,10 +251,12 @@ public sealed class SprintEndpointTests
         using var client = app.GetTestClient();
         client.Authenticate();
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
-        var publisher = Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>());
+        var publisher = Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>());
         publisher.BeforePublish = async message =>
         {
             Assert.Equal((1, 1), (message.ProjectId, message.SprintId));
+            Assert.Equal((SprintState.New, SprintState.Active), (message.LastState, message.NewState));
+            Assert.NotEqual(default, message.Timestamp);
             Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
         };
         var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
@@ -287,8 +290,8 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("already has an Active sprint", await response.Content.ReadAsStringAsync());
         Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/2"))!.State);
-        var publisher = app.Services.GetRequiredService<ISprintActivatedPublisher>();
-        Assert.Single(Assert.IsType<TestSprintActivatedPublisher>(publisher).Messages);
+        var publisher = app.Services.GetRequiredService<ISprintStateChangedPublisher>();
+        Assert.Single(Assert.IsType<TestSprintStateChangedPublisher>(publisher).Messages);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync("/api/v1/projects/BRAVO/sprints/3/activate", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync("/api/v1/projects/ALPHA/sprints/2/activate", null)).StatusCode);
@@ -314,7 +317,8 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsync(path, null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsync(path, null)).StatusCode);
-        Assert.Single(Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>()).Messages);
+        Assert.Single(Assert.IsType<TestSprintStateChangedPublisher>(
+            app.Services.GetRequiredService<ISprintStateChangedPublisher>()).Messages, message => message.NewState == SprintState.Active);
     }
 
     [Fact]
@@ -325,7 +329,7 @@ public sealed class SprintEndpointTests
         using var client = app.GetTestClient();
         client.Authenticate();
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
-        var publisher = Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>());
+        var publisher = Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>());
         publisher.Fail = true;
         var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
         store.BeforeStateUpdate = _ => Assert.Fail("State must not be saved after a publishing failure.");
@@ -349,7 +353,7 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("Only a New sprint", await response.Content.ReadAsStringAsync());
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
-        Assert.Empty(Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>()).Messages);
+        Assert.Empty(Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>()).Messages);
     }
 
     [Theory]
@@ -377,7 +381,8 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("All stories in the sprint must be Completed", await response.Content.ReadAsStringAsync());
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
-        Assert.Empty(Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>()).Messages);
+        Assert.DoesNotContain(Assert.IsType<TestSprintStateChangedPublisher>(
+            app.Services.GetRequiredService<ISprintStateChangedPublisher>()).Messages, message => message.NewState == SprintState.Closed);
     }
 
     [Fact]
@@ -396,7 +401,7 @@ public sealed class SprintEndpointTests
             new StoryEntity { Id = 3, Name = "Unassigned", Description = "", ProjectId = 1, Status = StoryStatus.New },
             new StoryEntity { Id = 4, Name = "Other project", Description = "", ProjectId = 2, SprintId = 1, Status = StoryStatus.New }
         ]);
-        var publisher = Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>());
+        var publisher = Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>());
         var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
         publisher.BeforePublish = async message =>
         {
@@ -404,14 +409,16 @@ public sealed class SprintEndpointTests
             Assert.Equal(1, message.SprintId);
             Assert.Equal(1, message.ProjectId);
             Assert.NotEqual(Guid.Empty, message.EventId);
+            Assert.Equal((SprintState.Active, SprintState.Closed), (message.LastState, message.NewState));
+            Assert.NotEqual(default, message.Timestamp);
         };
-        store.BeforeStateUpdate = _ => Assert.Single(publisher.Messages);
+        store.BeforeStateUpdate = _ => Assert.Single(publisher.Messages, message => message.NewState == SprintState.Closed);
         using var request = new HttpRequestMessage(HttpMethod.Patch, "/api/v1/projects/ALPHA/sprints/1/close");
 
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Closed", (await response.Content.ReadFromJsonAsync<Sprint>())!.State);
-        Assert.Single(publisher.Messages);
+        Assert.Single(publisher.Messages, message => message.NewState == SprintState.Closed);
     }
 
     [Fact]
@@ -423,7 +430,7 @@ public sealed class SprintEndpointTests
         client.Authenticate();
         Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/activate", null)).StatusCode);
-        var publisher = Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>());
+        var publisher = Assert.IsType<TestSprintStateChangedPublisher>(app.Services.GetRequiredService<ISprintStateChangedPublisher>());
         publisher.Fail = true;
         var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
         store.BeforeStateUpdate = _ => Assert.Fail("State must not be saved after a publishing failure.");
@@ -431,7 +438,7 @@ public sealed class SprintEndpointTests
         using var response = await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/close", null);
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
-        Assert.Empty(publisher.Messages);
+        Assert.DoesNotContain(publisher.Messages, message => message.NewState == SprintState.Closed);
     }
 
     [Fact]
@@ -516,8 +523,7 @@ public sealed class SprintEndpointTests
         builder.Services.AddSingleton<ISprintRepository>(new SprintStore(sprintHasStories));
         builder.Services.AddSingleton<IProjectRepository, ProjectWithSprintsStore>();
         builder.Services.AddSingleton<IStoryRepository, SprintStoryStore>();
-        builder.Services.AddSingleton<ISprintClosedPublisher, TestSprintClosedPublisher>();
-        builder.Services.AddSingleton<ISprintActivatedPublisher, TestSprintActivatedPublisher>();
+        builder.Services.AddSingleton<ISprintStateChangedPublisher, TestSprintStateChangedPublisher>();
         builder.Services.AddScoped<ISprintService, SprintService>();
         builder.Services.AddScoped<IProjectService, ProjectService>();
         var app = builder.Build();

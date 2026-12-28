@@ -12,8 +12,7 @@ public sealed class SprintService(
     ISprintRepository repository,
     IProjectService projectService,
     IStoryRepository storyRepository,
-    ISprintClosedPublisher publisher,
-    ISprintActivatedPublisher activatedPublisher,
+    ISprintStateChangedPublisher publisher,
     ILogger<SprintService> logger) : ISprintService
 {
     public async Task<(int ProjectId, IReadOnlyList<Sprint> Sprints)> GetByProjectKeyAsync(string projectKey, CancellationToken cancellationToken)
@@ -95,8 +94,8 @@ public sealed class SprintService(
         if (await repository.HasActiveSprintAsync(projectId, cancellationToken))
             throw new ConflictException("This project already has an Active sprint.");
 
-        await activatedPublisher.PublishAsync(
-            new SprintActivatedEvent(Guid.NewGuid(), sprint.Id, sprint.ProjectId, DateTimeOffset.UtcNow), cancellationToken);
+        await publisher.PublishAsync(new SprintStateChangedEvent(
+            Guid.NewGuid(), sprint.Id, sprint.ProjectId, sprint.State, SprintState.Active, DateTimeOffset.UtcNow), cancellationToken);
 
         sprint.State = SprintState.Active;
         sprint = await repository.UpdateSprintAsync(sprint, cancellationToken, updateState: true);
@@ -120,8 +119,8 @@ public sealed class SprintService(
             throw new ConflictException("All stories in the sprint must be Completed before it can be closed.");
         }
 
-        await publisher.PublishAsync(new SprintClosedEvent(
-            Guid.NewGuid(), id, projectId, DateTimeOffset.UtcNow), cancellationToken);
+        await publisher.PublishAsync(new SprintStateChangedEvent(
+            Guid.NewGuid(), id, projectId, sprint.State, SprintState.Closed, DateTimeOffset.UtcNow), cancellationToken);
 
         sprint.State = SprintState.Closed;
         sprint = await repository.UpdateSprintAsync(sprint, cancellationToken, updateState: true);

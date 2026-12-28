@@ -22,25 +22,14 @@ public static class BusinessRegistration
         return services;
     }
 
-    public static IServiceCollection AddSprintClosedPublishing(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddSprintStateChangedPublishing(this IServiceCollection services, IConfiguration configuration)
     {
         AddKafkaProducer(services, configuration);
         services.AddOptions<KafkaOptions>()
-            .Validate(options => IsValidTopic(options.SprintClosedTopic),
-                "Kafka:SprintClosedTopic must be a valid Kafka topic name.")
+            .Validate(options => IsValidTopic(options.SprintStateChangedTopic),
+                "Kafka:SprintStateChangedTopic must be a valid Kafka topic name.")
             .ValidateOnStart();
-        services.AddSingleton<ISprintClosedPublisher, KafkaSprintClosedPublisher>();
-        return services;
-    }
-
-    public static IServiceCollection AddSprintActivatedPublishing(this IServiceCollection services, IConfiguration configuration)
-    {
-        AddKafkaProducer(services, configuration);
-        services.AddOptions<KafkaOptions>()
-            .Validate(options => IsValidTopic(options.SprintActivatedTopic),
-                "Kafka:SprintActivatedTopic must be a valid Kafka topic name.")
-            .ValidateOnStart();
-        services.AddSingleton<ISprintActivatedPublisher, KafkaSprintActivatedPublisher>();
+        services.AddSingleton<ISprintStateChangedPublisher, KafkaSprintStateChangedPublisher>();
         return services;
     }
 
@@ -68,35 +57,19 @@ public static class BusinessRegistration
         });
     }
 
-    public static IServiceCollection AddSprintClosedListening(this IServiceCollection services)
+    public static IServiceCollection AddSprintStateChangedListening(this IServiceCollection services)
     {
         services.TryAddSingleton<KafkaMetrics>();
         services.AddOptions<KafkaOptions>()
-            .Validate(options => !string.IsNullOrWhiteSpace(options.SprintClosedConsumerGroup),
-                "Kafka:SprintClosedConsumerGroup is required.")
+            .Validate(options => !string.IsNullOrWhiteSpace(options.SprintStateChangedConsumerGroup),
+                "Kafka:SprintStateChangedConsumerGroup is required.")
             .ValidateOnStart();
         services.AddSingleton<IConsumer<string, string>>(provider =>
         {
             var options = provider.GetRequiredService<IOptions<KafkaOptions>>().Value;
-            return CreateConsumer(options.BootstrapServers, options.SprintClosedConsumerGroup);
+            return CreateConsumer(options.BootstrapServers, options.SprintStateChangedConsumerGroup);
         });
-        services.AddHostedService<KafkaSprintClosedConsumer>();
-        return services;
-    }
-
-    public static IServiceCollection AddSprintActivatedListening(this IServiceCollection services)
-    {
-        services.TryAddSingleton<KafkaMetrics>();
-        services.AddOptions<KafkaOptions>()
-            .Validate(options => !string.IsNullOrWhiteSpace(options.SprintActivatedConsumerGroup),
-                "Kafka:SprintActivatedConsumerGroup is required.")
-            .ValidateOnStart();
-        services.AddKeyedSingleton<IConsumer<string, string>>(nameof(SprintActivatedEvent), (provider, _) =>
-        {
-            var options = provider.GetRequiredService<IOptions<KafkaOptions>>().Value;
-            return CreateConsumer(options.BootstrapServers, options.SprintActivatedConsumerGroup);
-        });
-        services.AddHostedService<KafkaSprintActivatedConsumer>();
+        services.AddHostedService<KafkaSprintStateChangedConsumer>();
         return services;
     }
 

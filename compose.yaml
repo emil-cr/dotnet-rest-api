@@ -77,8 +77,7 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic sprint-closed --partitions 1 --replication-factor 1
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic sprint-activated --partitions 1 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic sprint-state-changed --partitions 1 --replication-factor 1
     depends_on:
       kafka:
         condition: service_healthy
@@ -105,8 +104,7 @@ services:
       Authentication__Authority: http://keycloak:8081/realms/projects-api
       Authentication__Audience: projects-api
       Kafka__BootstrapServers: kafka:19092
-      Kafka__SprintClosedTopic: sprint-closed
-      Kafka__SprintActivatedTopic: sprint-activated
+      Kafka__SprintStateChangedTopic: sprint-state-changed
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:

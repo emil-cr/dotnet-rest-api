@@ -30,7 +30,7 @@ the API with `podman compose -p dotnet-rest-api up -d --build api`,
 using the same `POSTGRES_PASSWORD`. Compose starts required dependencies as needed.
 
 Compose runs a one-shot `kafka-init` service after Kafka is healthy. It creates
-`sprint-closed` and `sprint-activated` if absent; the API waits for successful
+`sprint-state-changed` if absent; the API waits for successful
 completion before starting. Existing topics and messages are preserved.
 Do not use `--no-deps` for a fresh startup, because it bypasses topic initialization.
 
@@ -330,7 +330,7 @@ state. Closing a New or already Closed sprint returns HTTP 409.
 Closing requires an Active sprint
 and all stories assigned to that sprint to be `Completed`. Otherwise the API
 returns HTTP 409 without publishing or changing the sprint. A sprint with no
-stories can be closed. The business service publishes `SprintClosedEvent` to
+stories can be closed. The business service publishes `SprintStateChangedEvent` to
 Kafka and waits for broker acknowledgement before saving the Closed state.
 Publishing failures return an error and leave the sprint Active. Events are
 not stored in the database; there is no outbox or background retry worker.
@@ -345,55 +345,50 @@ concurrent requests may both publish before one fails to save with HTTP 500.
 The repository provides sprint lookups and queries. There is no explicit
 transaction holding a sprint-row lock across validation, publication, and saving.
 
-Activation publishes `SprintActivatedEvent` before saving Active state. Kafka
-failure leaves the sprint New. The event uses the sprint ID as its key and
-camel-case fields `eventId`, `sprintId`, `projectId`, `activatedAt`, and
-`eventType: "SprintActivatedEvent"`. `Kafka:SprintActivatedTopic` defaults to
-`sprint-activated`; `Kafka:SprintActivatedConsumerGroup` defaults to
-`sprint-activated-stories`. Both can be overridden with `Kafka__` environment
-variables. The API hosts a separate listener for this topic, which sets all
-stories in the event's project and sprint to `Ready`, regardless of their previous
-status. Other fields and other sprints' stories remain unchanged.
+Activation and closure publish the same `SprintStateChangedEvent` before saving
+the new state. The event contains `sprintId`, `lastState`, `newState`, and a UTC
+`timestamp`, plus `eventId` and `projectId` for identification and scoped processing.
+States are serialized as strings: activation is `New` -> `Active`, and closure
+is `Active` -> `Closed`. Kafka failure leaves the sprint's state unchanged.
 
-This listener commits offsets after the database update and handles duplicate
-events idempotently while stories remain Ready. Like closing, publishing and
-saving are not atomic: stories can become Ready even if activation's later
-database save fails. Story updates are asynchronous. The activation and closure
-topics are processed independently; replaying an old activation event can reset
-stories to Ready. No event history or outbox is stored in PostgreSQL.
+One publisher and one business-layer listener use the `sprint-state-changed`
+topic. The listener sets stories in the event's project and sprint to `Ready`
+when `newState` is `Active`, or `Closed` when it is `Closed`. Other story fields
+and other sprints' stories remain unchanged. Updates are asynchronous and
+idempotent while stories remain in the target status. Messages are keyed by
+sprint ID, so both transitions for a sprint use the same partition and are
+processed in Kafka order. Re-publishing an old activation after closure can
+still reset stories to Ready; no event history or outbox is stored in PostgreSQL.
 
-The API also runs a business-layer Kafka listener on the same `sprint-closed`
-topic. For each `SprintClosedEvent`, it sets every story belonging to the event's
-project and sprint to `Closed`, without changing other story fields. This is
-asynchronous, so stories may briefly remain `Completed` after the close response.
-The update is idempotent: repeated events leave already-Closed stories unchanged.
-The listener commits Kafka offsets only after PostgreSQL accepts the update.
-No events are stored in PostgreSQL.
-
-`Kafka:SprintClosedConsumerGroup` (or `Kafka__SprintClosedConsumerGroup`) defaults
-to `sprint-closed-stories`. Instances sharing the group divide the work; a new
-group reads existing events from the beginning. Malformed events and processing
+`Kafka:SprintStateChangedConsumerGroup` (or `Kafka__SprintStateChangedConsumerGroup`) defaults
+to `sprint-state-changed-stories`. Instances sharing the group divide the work; a new
+group reads existing events from the beginning. The listener commits offsets only
+after PostgreSQL accepts the story update. Missing states, unsupported transitions,
+malformed events, and processing
 failures are logged and stop the host without committing the failed offset.
 Fix the cause and restart the API to replay it; invalid records require operator
 intervention rather than being silently skipped.
 
-Configure `Kafka:BootstrapServers` and `Kafka:SprintClosedTopic` in the API
-configuration (or `Kafka__BootstrapServers` / `Kafka__SprintClosedTopic` environment
-variables). Defaults are `localhost:9092` and `sprint-closed`; Compose uses
+Configure `Kafka:BootstrapServers` and `Kafka:SprintStateChangedTopic` in the API
+configuration (or `Kafka__BootstrapServers` / `Kafka__SprintStateChangedTopic` environment
+variables). Defaults are `localhost:9092` and `sprint-state-changed`; Compose uses
 `kafka:19092` in the API container and waits for Kafka health and successful
 topic provisioning by `kafka-init` before starting the API.
 Inside the API container, `localhost` refers to the API itself,
 not the Kafka container. After changing these environment variables, recreate
 the API with `podman compose -p dotnet-rest-api up -d --no-deps api`.
 For the AppHost or a manually started API, start Kafka separately
-and configure its reachable address. Ensure both sprint event topics exist before
-starting the API; unavailable topics can cause its listeners to stop the host.
-Compose provisions the topics automatically. To rerun provisioning for an existing
+and configure its reachable address. Ensure the sprint state-change topic exists before
+starting the API; an unavailable topic can cause its listener to stop the host.
+Compose provisions the topic automatically. This replaces the former activation
+and closure event types, topics, and configuration keys; existing old-topic
+messages are preserved but are not consumed by the new listener.
+To rerun provisioning and deploy the updated API for an existing
 deployment, with `POSTGRES_PASSWORD` set, run:
 
 ```powershell
 podman compose -p dotnet-rest-api up -d kafka-init
-podman compose -p dotnet-rest-api up -d api
+podman compose -p dotnet-rest-api up -d --build api
 ```
 
 Messages are keyed by sprint ID and contain camel-case JSON:
@@ -403,17 +398,19 @@ Messages are keyed by sprint ID and contain camel-case JSON:
   "eventId": "174280cc-76a8-4a33-a9d3-13b08b360ec0",
   "sprintId": 12,
   "projectId": 1,
-  "closedAt": "2026-12-28T07:18:25+00:00",
-  "eventType": "SprintClosedEvent"
+  "lastState": "Active",
+  "newState": "Closed",
+  "timestamp": "2026-12-28T07:18:25+00:00",
+  "eventType": "SprintStateChangedEvent"
 }
 ```
 
 Kafka publishing and the database update are not atomic. A database failure,
 concurrent state change, or cancellation after publishing can leave an event in
-Kafka without the sprint being Closed. Retrying can publish another event;
+Kafka without the sprint reaching the new state. Retrying can publish another event;
 consumers must account for this publish-before-save behavior.
-Consequently, the listener can close stories even if the later sprint-state
-database update fails; it does not wait for the sprint state to become Closed.
+Consequently, the listener can ready or close stories even if the later sprint-state
+database update fails; it does not wait for the sprint state to be saved.
 
 The infrastructure tests create and delete isolated databases and Kafka topics.
 To run them, set `TEST_POSTGRES_CONNECTION_STRING` to a PostgreSQL admin connection

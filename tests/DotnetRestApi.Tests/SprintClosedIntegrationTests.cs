@@ -43,7 +43,7 @@ public sealed class SprintClosedIntegrationTests
         var service = new SprintService(repository,
             new ProjectService(new ProjectRepository(context, NullLogger<ProjectRepository>.Instance), NullLogger<ProjectService>.Instance),
             new StoryRepository(context, NullLogger<StoryRepository>.Instance),
-            new TestSprintClosedPublisher(), new TestSprintActivatedPublisher(), NullLogger<SprintService>.Instance);
+            new TestSprintStateChangedPublisher(), NullLogger<SprintService>.Instance);
         var protectedSprint = await context.Sprints.OrderBy(sprint => sprint.Id).FirstAsync();
         var emptyProject = await context.Projects.SingleAsync(project => project.Key == "DFPRJ");
 
@@ -361,7 +361,7 @@ public sealed class SprintClosedIntegrationTests
     private static async Task VerifyConsumerReplaysFailedUpdatesAsync(bool activated)
     {
         await using var database = await TestDatabase.CreateAsync();
-        var topic = "sprint-closed-listener-" + Guid.NewGuid().ToString("N");
+        var topic = "sprint-state-changed-listener-" + Guid.NewGuid().ToString("N");
         var group = Guid.NewGuid().ToString("N");
         var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
@@ -387,9 +387,9 @@ public sealed class SprintClosedIntegrationTests
             });
             await context.SaveChangesAsync();
             var before = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync();
-            object message = activated
-                ? new SprintActivatedEvent(Guid.NewGuid(), sprint.Id, 1, DateTimeOffset.UtcNow)
-                : new SprintClosedEvent(Guid.NewGuid(), sprint.Id, 1, DateTimeOffset.UtcNow);
+            var message = new SprintStateChangedEvent(Guid.NewGuid(), sprint.Id, 1,
+                activated ? SprintState.New : SprintState.Active,
+                activated ? SprintState.Active : SprintState.Closed, DateTimeOffset.UtcNow);
             var expectedStatus = activated ? StoryStatus.Ready : StoryStatus.Closed;
             using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = bootstrapServers }).Build();
             await producer.ProduceAsync(topic, new Message<string, string>
@@ -402,7 +402,7 @@ public sealed class SprintClosedIntegrationTests
                 BootstrapServers = bootstrapServers, GroupId = group, EnableAutoCommit = false
             }).Build();
             var partition = new TopicPartition(topic, 0);
-            await using (var failedServices = CreateListenerServices(database, bootstrapServers, topic, group, new FailingStoryUpdateInterceptor(), activated))
+            await using (var failedServices = CreateListenerServices(database, bootstrapServers, topic, group, new FailingStoryUpdateInterceptor()))
             {
                 var listener = failedServices.GetServices<IHostedService>().OfType<BackgroundService>().Single();
                 await listener.StartAsync(timeout.Token);
@@ -411,7 +411,7 @@ public sealed class SprintClosedIntegrationTests
                 Assert.Equal(before.Select(story => story.Status),
                     await context.Stories.AsNoTracking().OrderBy(story => story.Id).Select(story => story.Status).ToArrayAsync());
             }
-            await using (var services = CreateListenerServices(database, bootstrapServers, topic, group, activated: activated))
+            await using (var services = CreateListenerServices(database, bootstrapServers, topic, group))
             {
                 var listener = services.GetServices<IHostedService>().OfType<BackgroundService>().Single();
                 await listener.StartAsync(timeout.Token);
@@ -440,12 +440,7 @@ public sealed class SprintClosedIntegrationTests
                     var storyId = before.First(story => story.SprintId == sprint.Id).Id;
                     await context.Stories.Where(story => story.Id == storyId)
                         .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Completed), timeout.Token);
-                    object wrongProjectMessage = message switch
-                    {
-                        SprintActivatedEvent item => item with { EventId = Guid.NewGuid(), ProjectId = 2 },
-                        SprintClosedEvent item => item with { EventId = Guid.NewGuid(), ProjectId = 2 },
-                        _ => throw new InvalidOperationException("Unexpected test event.")
-                    };
+                    var wrongProjectMessage = message with { EventId = Guid.NewGuid(), ProjectId = 2 };
                     await producer.ProduceAsync(topic, new Message<string, string>
                     {
                         Key = sprint.Id.ToString(),
@@ -474,7 +469,7 @@ public sealed class SprintClosedIntegrationTests
     public async Task ConsumerRejectsWrongEventTypeWithoutCommitting()
     {
         await using var database = await TestDatabase.CreateAsync();
-        var topic = "sprint-closed-invalid-" + Guid.NewGuid().ToString("N");
+        var topic = "sprint-state-changed-invalid-" + Guid.NewGuid().ToString("N");
         var group = Guid.NewGuid().ToString("N");
         var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
@@ -492,11 +487,11 @@ public sealed class SprintClosedIntegrationTests
                 Key = "1", Value = JsonSerializer.Serialize(new
                 {
                     eventId = Guid.NewGuid(), sprintId = 1, projectId = 2,
-                    closedAt = DateTimeOffset.UtcNow, eventType = "OtherEvent"
+                    lastState = "Active", newState = "Closed", timestamp = DateTimeOffset.UtcNow, eventType = "OtherEvent"
                 })
             });
             await using var services = CreateListenerServices(database, bootstrapServers, topic, group);
-            var listener = services.GetServices<IHostedService>().OfType<KafkaSprintClosedConsumer>().Single();
+            var listener = services.GetServices<IHostedService>().OfType<KafkaSprintStateChangedConsumer>().Single();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await listener.StartAsync(timeout.Token);
             await Assert.ThrowsAsync<JsonException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
@@ -518,12 +513,10 @@ public sealed class SprintClosedIntegrationTests
     public async Task ActivateApiPublishesEventAndReadiesOnlySprintStories()
     {
         await using var database = await TestDatabase.CreateAsync();
-        var topic = "sprint-activated-test-" + Guid.NewGuid().ToString("N");
-        var closedTopic = topic + "-closed";
+        var topic = "sprint-state-changed-test-" + Guid.NewGuid().ToString("N");
         var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
-        await admin.CreateTopicsAsync(new[] { topic, closedTopic }
-            .Select(name => new TopicSpecification { Name = name, NumPartitions = 1, ReplicationFactor = 1 }));
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
         try
         {
             await using var context = database.CreateContext();
@@ -549,7 +542,7 @@ public sealed class SprintClosedIntegrationTests
                 new StoryEntity { Name = "Unassigned story", Description = "", ProjectId = 1, Status = StoryStatus.Test });
             await context.SaveChangesAsync();
             var before = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync();
-            await using var app = CreateSprintApplication(database, bootstrapServers, closedTopic, topic);
+            await using var app = CreateSprintApplication(database, bootstrapServers, topic);
             await app.StartAsync();
             using var client = app.GetTestClient();
             client.Authenticate();
@@ -567,18 +560,21 @@ public sealed class SprintClosedIntegrationTests
             observer.Subscribe(topic);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var delivered = observer.Consume(timeout.Token);
-            var message = JsonSerializer.Deserialize<SprintActivatedEvent>(delivered.Message.Value, JsonSerializerOptions.Web)!;
+            var message = JsonSerializer.Deserialize<SprintStateChangedEvent>(delivered.Message.Value, JsonSerializerOptions.Web)!;
             Assert.Equal(sprint.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), delivered.Message.Key);
             Assert.Equal((1, sprint.Id), (message.ProjectId, message.SprintId));
             Assert.NotEqual(Guid.Empty, message.EventId);
-            Assert.NotEqual(default, message.ActivatedAt);
+            Assert.NotEqual(default, message.Timestamp);
+            Assert.Equal((SprintState.New, SprintState.Active), (message.LastState, message.NewState));
             using var json = JsonDocument.Parse(delivered.Message.Value);
-            Assert.Equal("SprintActivatedEvent", json.RootElement.GetProperty("eventType").GetString());
+            Assert.Equal("SprintStateChangedEvent", json.RootElement.GetProperty("eventType").GetString());
+            Assert.Equal("New", json.RootElement.GetProperty("lastState").GetString());
+            Assert.Equal("Active", json.RootElement.GetProperty("newState").GetString());
             using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = bootstrapServers }).Build();
             await producer.ProduceAsync(topic, new Message<string, string> { Key = delivered.Message.Key, Value = delivered.Message.Value }, timeout.Token);
             using var offsets = new ConsumerBuilder<string, string>(new ConsumerConfig
             {
-                BootstrapServers = bootstrapServers, GroupId = app.Configuration["Kafka:SprintActivatedConsumerGroup"],
+                BootstrapServers = bootstrapServers, GroupId = app.Configuration["Kafka:SprintStateChangedConsumerGroup"],
                 EnableAutoCommit = false
             }).Build();
             var partition = new TopicPartition(topic, 0);
@@ -622,10 +618,10 @@ public sealed class SprintClosedIntegrationTests
                 await Task.Delay(100, timeout.Token);
             } while (true);
             MetricAssertions.HasValue(metricLines, "kafka_producer_messages_total", "1",
-                $"kafka_topic=\"{topic}\"", "event_type=\"SprintActivatedEvent\"", "outcome=\"success\"");
+                $"kafka_topic=\"{topic}\"", "event_type=\"SprintStateChangedEvent\"", "outcome=\"success\"");
             MetricAssertions.HasValue(metricLines, "kafka_producer_publish_duration_seconds_count", "1", $"kafka_topic=\"{topic}\"");
             MetricAssertions.HasValue(metricLines, "kafka_consumer_messages_total", "3",
-                $"kafka_topic=\"{topic}\"", "event_type=\"SprintActivatedEvent\"", "outcome=\"success\"");
+                $"kafka_topic=\"{topic}\"", "event_type=\"SprintStateChangedEvent\"", "outcome=\"success\"");
             MetricAssertions.HasValue(metricLines, "kafka_consumer_process_duration_seconds_count", "3", $"kafka_topic=\"{topic}\"");
             MetricAssertions.HasValue(metricLines, "kafka_consumer_stories_updated_total",
                 Enum.GetValues<StoryStatus>().Count(status => status != StoryStatus.Ready).ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -635,7 +631,7 @@ public sealed class SprintClosedIntegrationTests
         }
         finally
         {
-            await admin.DeleteTopicsAsync([topic, closedTopic]);
+            await admin.DeleteTopicsAsync([topic]);
         }
     }
 
@@ -643,12 +639,10 @@ public sealed class SprintClosedIntegrationTests
     public async Task ConcurrentActivationsEnforceActiveLimitAndPublishingFailureRollsBack()
     {
         await using var database = await TestDatabase.CreateAsync();
-        var topic = "sprint-activated-race-" + Guid.NewGuid().ToString("N");
-        var closedTopic = topic + "-closed";
+        var topic = "sprint-state-changed-race-" + Guid.NewGuid().ToString("N");
         var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
-        await admin.CreateTopicsAsync(new[] { topic, closedTopic }
-            .Select(name => new TopicSpecification { Name = name, NumPartitions = 1, ReplicationFactor = 1 }));
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
         try
         {
             await using var context = database.CreateContext();
@@ -659,13 +653,12 @@ public sealed class SprintClosedIntegrationTests
             }).ToArray();
             context.Sprints.AddRange(sprints);
             await context.SaveChangesAsync();
-            await using (var services = CreateListenerServices(database, bootstrapServers, closedTopic, Guid.NewGuid().ToString("N")))
+            await using (var services = CreateListenerServices(database, bootstrapServers, topic, Guid.NewGuid().ToString("N")))
             {
                 await using var scope = services.CreateAsyncScope();
                 var service = new SprintService(scope.ServiceProvider.GetRequiredService<ISprintRepository>(),
                     scope.ServiceProvider.GetRequiredService<IProjectService>(), scope.ServiceProvider.GetRequiredService<IStoryRepository>(),
-                    scope.ServiceProvider.GetRequiredService<ISprintClosedPublisher>(),
-                    new TestSprintActivatedPublisher
+                    new TestSprintStateChangedPublisher
                     {
                         BeforePublish = _ => throw new KafkaException(new Error(ErrorCode.Local_MsgTimedOut))
                     }, NullLogger<SprintService>.Instance);
@@ -673,7 +666,7 @@ public sealed class SprintClosedIntegrationTests
                     service.ActivateAsync("DFPRJ", sprints[0].Id, CancellationToken.None));
                 Assert.Equal(0, await context.Sprints.CountAsync(item => item.ProjectId == 1 && item.State == SprintState.Active));
             }
-            await using var app = CreateSprintApplication(database, bootstrapServers, closedTopic, topic);
+            await using var app = CreateSprintApplication(database, bootstrapServers, topic);
             await app.StartAsync();
             using var client = app.GetTestClient();
             client.Authenticate();
@@ -707,7 +700,7 @@ public sealed class SprintClosedIntegrationTests
         }
         finally
         {
-            await admin.DeleteTopicsAsync([topic, closedTopic]);
+            await admin.DeleteTopicsAsync([topic]);
         }
     }
 
@@ -715,7 +708,7 @@ public sealed class SprintClosedIntegrationTests
     public async Task CloseApiPublishesEventAndSavesClosedState()
     {
         await using var database = await TestDatabase.CreateAsync();
-        var topic = "sprint-closed-test-" + Guid.NewGuid().ToString("N");
+        var topic = "sprint-state-changed-test-" + Guid.NewGuid().ToString("N");
         var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
         await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
@@ -726,8 +719,8 @@ public sealed class SprintClosedIntegrationTests
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Kafka:BootstrapServers"] = bootstrapServers,
-                ["Kafka:SprintClosedTopic"] = topic,
-                ["Kafka:SprintClosedConsumerGroup"] = Guid.NewGuid().ToString("N")
+                ["Kafka:SprintStateChangedTopic"] = topic,
+                ["Kafka:SprintStateChangedConsumerGroup"] = Guid.NewGuid().ToString("N")
             });
             builder.Services.AddApiValidation();
             builder.Services.AddProblemDetails();
@@ -737,9 +730,8 @@ public sealed class SprintClosedIntegrationTests
             builder.Services.AddAuthorizationBuilder()
                 .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
             builder.Services.AddBusinessServices(database.ConnectionString);
-            builder.Services.AddSprintClosedPublishing(builder.Configuration);
-            builder.Services.AddSingleton<ISprintActivatedPublisher, TestSprintActivatedPublisher>();
-            builder.Services.AddSprintClosedListening();
+            builder.Services.AddSprintStateChangedPublishing(builder.Configuration);
+            builder.Services.AddSprintStateChangedListening();
             await using var app = builder.Build();
             app.UseExceptionHandler();
             app.UseAuthentication();
@@ -756,6 +748,15 @@ public sealed class SprintClosedIntegrationTests
             var path = $"/api/v1/projects/DFPRJ/sprints/{sprint.Id}";
             using var activated = await client.PatchAsync(path + "/activate", null);
             Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var offsets = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers, GroupId = app.Configuration["Kafka:SprintStateChangedConsumerGroup"],
+                EnableAutoCommit = false
+            }).Build();
+            var partition = new TopicPartition(topic, 0);
+            while (offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset != new Offset(1))
+                await Task.Delay(100, timeout.Token);
             await using (var setup = database.CreateContext())
             {
                 setup.Stories.Add(new StoryEntity
@@ -784,16 +785,23 @@ public sealed class SprintClosedIntegrationTests
                 EnableAutoCommit = false
             }).Build();
             consumer.Subscribe(topic);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var activation = JsonSerializer.Deserialize<SprintStateChangedEvent>(
+                consumer.Consume(timeout.Token).Message.Value, JsonSerializerOptions.Web)!;
+            Assert.Equal((SprintState.New, SprintState.Active), (activation.LastState, activation.NewState));
             var delivered = consumer.Consume(timeout.Token);
-            var message = JsonSerializer.Deserialize<org.company.business.Messaging.SprintClosedEvent>(
+            var message = JsonSerializer.Deserialize<SprintStateChangedEvent>(
                 delivered.Message.Value, JsonSerializerOptions.Web)!;
             Assert.Equal(sprint.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), delivered.Message.Key);
             using var json = JsonDocument.Parse(delivered.Message.Value);
-            Assert.Equal("SprintClosedEvent", json.RootElement.GetProperty("eventType").GetString());
+            Assert.Equal("SprintStateChangedEvent", json.RootElement.GetProperty("eventType").GetString());
+            Assert.Equal("Active", json.RootElement.GetProperty("lastState").GetString());
+            Assert.Equal("Closed", json.RootElement.GetProperty("newState").GetString());
             Assert.Equal(sprint.Id, message.SprintId);
             Assert.Equal(1, message.ProjectId);
             Assert.NotEqual(Guid.Empty, message.EventId);
+            Assert.Equal((SprintState.Active, SprintState.Closed), (message.LastState, message.NewState));
+            Assert.NotEqual(default, message.Timestamp);
+            Assert.Equal(2, consumer.QueryWatermarkOffsets(partition, TimeSpan.FromSeconds(10)).High.Value);
 
             await using var context = database.CreateContext();
             Assert.Equal(SprintState.Closed, await context.Sprints
@@ -815,17 +823,15 @@ public sealed class SprintClosedIntegrationTests
     }
 
     private static WebApplication CreateSprintApplication(
-        TestDatabase database, string bootstrapServers, string closedTopic, string activatedTopic)
+        TestDatabase database, string bootstrapServers, string topic)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Kafka:BootstrapServers"] = bootstrapServers,
-            ["Kafka:SprintClosedTopic"] = closedTopic,
-            ["Kafka:SprintActivatedTopic"] = activatedTopic,
-            ["Kafka:SprintClosedConsumerGroup"] = Guid.NewGuid().ToString("N"),
-            ["Kafka:SprintActivatedConsumerGroup"] = Guid.NewGuid().ToString("N")
+            ["Kafka:SprintStateChangedTopic"] = topic,
+            ["Kafka:SprintStateChangedConsumerGroup"] = Guid.NewGuid().ToString("N")
         });
         builder.Services.AddApiValidation();
         builder.Services.AddApiMetrics(builder.Configuration);
@@ -835,10 +841,8 @@ public sealed class SprintClosedIntegrationTests
         builder.Services.AddTestAuthentication();
         builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddBusinessServices(database.ConnectionString);
-        builder.Services.AddSprintClosedPublishing(builder.Configuration);
-        builder.Services.AddSprintActivatedPublishing(builder.Configuration);
-        builder.Services.AddSprintClosedListening();
-        builder.Services.AddSprintActivatedListening();
+        builder.Services.AddSprintStateChangedPublishing(builder.Configuration);
+        builder.Services.AddSprintStateChangedListening();
         var app = builder.Build();
         app.UseExceptionHandler();
         app.UseRouting();
@@ -851,25 +855,19 @@ public sealed class SprintClosedIntegrationTests
     }
 
     private static ServiceProvider CreateListenerServices(
-        TestDatabase database, string bootstrapServers, string topic, string group, DbCommandInterceptor? interceptor = null, bool activated = false)
+        TestDatabase database, string bootstrapServers, string topic, string group, DbCommandInterceptor? interceptor = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Kafka:BootstrapServers"] = bootstrapServers,
-            ["Kafka:SprintClosedTopic"] = topic,
-            ["Kafka:SprintClosedConsumerGroup"] = group,
-            ["Kafka:SprintActivatedTopic"] = topic,
-            ["Kafka:SprintActivatedConsumerGroup"] = group
+            ["Kafka:SprintStateChangedTopic"] = topic,
+            ["Kafka:SprintStateChangedConsumerGroup"] = group
         }).Build();
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBusinessServices(database.ConnectionString);
-        services.AddSprintClosedPublishing(configuration);
-        services.AddSprintActivatedPublishing(configuration);
-        if (activated)
-            services.AddSprintActivatedListening();
-        else
-            services.AddSprintClosedListening();
+        services.AddSprintStateChangedPublishing(configuration);
+        services.AddSprintStateChangedListening();
         if (interceptor is not null)
         {
             services.AddDbContext<CatalogDbContext>(options => options.AddInterceptors(interceptor));
