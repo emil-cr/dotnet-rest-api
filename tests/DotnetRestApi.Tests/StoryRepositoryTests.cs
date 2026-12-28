@@ -16,6 +16,7 @@ public sealed class StoryRepositoryTests
     [Theory]
     [InlineData(StoryStatus.New, "New")]
     [InlineData(StoryStatus.InPreparation, "In preparation")]
+    [InlineData(StoryStatus.Ready, "Ready")]
     [InlineData(StoryStatus.Development, "Development")]
     [InlineData(StoryStatus.Test, "Test")]
     [InlineData(StoryStatus.Completed, "Completed")]
@@ -79,7 +80,8 @@ public sealed class StoryRepositoryTests
             .Options);
 
     private static StoryService CreateService(CatalogDbContext context) =>
-        new(new StoryRepository(context, NullLogger<StoryRepository>.Instance), new ProjectLookup(), NullLogger<StoryService>.Instance);
+        new(new StoryRepository(context, NullLogger<StoryRepository>.Instance), new ProjectLookup(),
+            new SprintRepository(context, NullLogger<SprintRepository>.Instance), NullLogger<StoryService>.Instance);
 
     private sealed class ProjectLookup : IProjectRepository
     {

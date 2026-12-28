@@ -28,6 +28,7 @@ namespace org.company.data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Sprints", x => x.Id);
+                    table.UniqueConstraint("AK_Sprints_Id_ProjectId", x => new { x.Id, x.ProjectId });
                     table.CheckConstraint("CK_Sprints_Dates", "\"EndDate\" >= \"StartDate\"");
                     table.CheckConstraint("CK_Sprints_State", "\"State\" IN ('New', 'Active', 'Closed')");
                     table.ForeignKey(
@@ -37,6 +38,13 @@ namespace org.company.data.Migrations
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Sprints_ProjectId_Active",
+                table: "Sprints",
+                column: "ProjectId",
+                unique: true,
+                filter: "\"State\" = 'Active'");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Sprints_ProjectId_NormalizedName",

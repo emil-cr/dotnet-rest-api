@@ -7,16 +7,16 @@ The API also supports a non-root container image.
 
 ## Run Locally
 
-**Data warning:** The `SeedSprintStories` migration deletes and replaces all
-stories assigned to sprints. Back up any existing stories before starting
-Compose or the AppHost, which apply migrations automatically in Development.
-Stories without a sprint are retained.
+**Fresh database required:** The migration history has been rebuilt as
+per-table creation and seed migrations. Use an empty database;
+existing databases and volumes are not reset automatically. Compose and the
+AppHost apply migrations automatically in Development.
 
 ### Podman Compose
 
 For local development with Podman Compose, set a PostgreSQL password containing
 only letters and numbers, then build and start the API, database, pgweb,
-development Keycloak realm, and Prometheus:
+development Keycloak realm, Kafka, Kafka UI, and Prometheus:
 
 ```powershell
 $env:POSTGRES_PASSWORD = Read-Host "Local PostgreSQL password"
@@ -35,8 +35,14 @@ starting pgweb. The pgweb port can be changed with `PGWEB_PORT`.
 The local admin credentials default to `admin` /
 `admin` and can be set using `KEYCLOAK_ADMIN_USERNAME` and
 `KEYCLOAK_ADMIN_PASSWORD` before first startup. Set `API_PORT`,
-`KEYCLOAK_PORT`, `PGWEB_PORT`, or `PROMETHEUS_PORT` before starting if those
+`KEYCLOAK_PORT`, `PGWEB_PORT`, `KAFKA_PORT`, `KAFKA_UI_PORT`, or `PROMETHEUS_PORT` before starting if those
 ports are occupied.
+Kafka UI is available at http://localhost:8083/ and connects automatically to the
+`local` Kafka cluster using `kafka:19092` on the Compose network. It starts after
+Kafka is healthy. The UI has no login and can manage topics and messages; its
+port is bound to localhost for local development. To start only Kafka and its UI,
+run `docker compose -p dotnet-rest-api up -d kafka-ui` with `POSTGRES_PASSWORD`
+set (or use `podman compose`).
 PostgreSQL is accessible to the API on the Compose network;
 its data persists in the `postgres-data` volume. Use the same password on later
 starts: changing the environment variable does not update an existing database.
@@ -156,7 +162,7 @@ also expose:
 | `sprints_api_request_duration_seconds` / `stories_api_request_duration_seconds` | Request-duration histograms, with `_bucket`, `_sum`, and `_count` series | `api_version`, `sprint_operation` / `story_operation` |
 | `sprints_api_changes_total` / `stories_api_changes_total` | Successful create, update, and delete requests | `api_version`, `sprint_operation` / `story_operation` |
 
-Operations are `list`, `list_by_project`, `get`, `create`, `update`, `close`, or `delete`. These counters
+Operations are `list`, `list_by_project`, `list_by_sprint`, `get`, `create`, `update`, `close`, or `delete`. These counters
 track requests, not the current number of resources. The nested project-sprints
 endpoint uses the sprint operation `list_by_project`. Its successful responses
 include a `project_id` label on request and duration metrics; failed responses
@@ -166,6 +172,35 @@ example:
 
 ```promql
 sum by (api_version, project_operation) (rate(projects_api_requests_total[5m]))
+```
+
+Kafka publishers and both sprint-event listeners also expose:
+
+| Metric | Meaning |
+| --- | --- |
+| `kafka_producer_messages_total` | Completed publish attempts by `outcome` |
+| `kafka_producer_publish_duration_seconds` | Publish-duration histogram, including serialization and broker acknowledgement |
+| `kafka_consumer_messages_total` | Message-processing attempts by `outcome`; success requires a database update and offset commit |
+| `kafka_consumer_process_duration_seconds` | Processing-duration histogram, excluding time waiting for Kafka messages |
+| `kafka_consumer_errors_total` | Listener failures by `phase`: `subscribe`, `consume`, `process`, `commit`, or `close` |
+| `kafka_consumer_stories_updated_total` | Actual story rows updated, including updates whose subsequent offset commit fails |
+
+All Kafka metrics have `kafka_topic` and `event_type` labels; listener metrics
+also have `consumer_group`. Message counts and durations use outcomes `success`,
+`error`, and `cancelled`. Normal cancellation while polling during shutdown is
+not an error or a message-processing attempt. Counts include retries and
+duplicate deliveries, not just unique events. No message keys, event IDs,
+sprint/project IDs, offsets, or exception text are used as labels.
+Both duration histograms use the API's buckets from 5 ms to 10 s.
+
+These instruments belong to the `DotnetRestApi.Kafka` meter and obey the existing
+exclusion settings; for example, `kafka.consumer.process.duration` excludes just
+the listener histogram, while `kafka.*` excludes all Kafka metrics.
+In Prometheus, try:
+
+```promql
+sum by (event_type, outcome) (rate(kafka_producer_messages_total[5m]))
+sum by (event_type, consumer_group) (rate(kafka_consumer_errors_total[5m]))
 ```
 
 The metrics endpoint and Prometheus UI do not require authentication. Compose
@@ -266,8 +301,8 @@ Both API versions operate on the same projects and require authentication.
 Create requests require a unique `key` of exactly five uppercase letters;
 PostgreSQL generates the ID. Both appear in project responses and remain
 unchanged on updates. Project item URLs use the case-sensitive key, not the ID;
-creation responses include a key-based `Location`. The project-key migration assigns random keys to existing
-projects; rolling it back removes those keys. V1 uses `displayName`,
+creation responses include a key-based `Location`. Sample projects use fixed
+keys: `DFPRJ` for `Default project` and `DNAPI` for `Dot net rest api project`. V1 uses `displayName`,
 while v2 uses `name` and returns a server-generated UTC `createdAt` timestamp.
 The timestamp is immutable.
 Sprints are available only in v1 and require authentication. POST and PUT accept
@@ -281,6 +316,91 @@ all other transitions return HTTP 409. A sprint in another project returns 404.
 POST or PATCH `/api/v1/projects/{project-key}/sprints/{id}/close` closes an
 Active sprint. The sprint must belong to the project and is returned in Closed
 state. Closing a New or already Closed sprint returns HTTP 409.
+Closing through either endpoint or the state PATCH requires an Active sprint
+and all stories assigned to that sprint to be `Completed`. Otherwise the API
+returns HTTP 409 without publishing or changing the sprint. A sprint with no
+stories can be closed. The business service publishes `SprintClosedEvent` to
+Kafka and waits for broker acknowledgement before saving the Closed state.
+Publishing failures return an error and leave the sprint Active. Events are
+not stored in the database; there is no outbox or background retry worker.
+
+POST or PATCH `/api/v1/projects/{project-key}/sprints/{id}/activate` activates a
+New sprint. Only one sprint per project may be Active; otherwise the API returns
+HTTP 409 without publishing. A missing or wrong-project sprint returns HTTP 404,
+and authentication is required. The existing state PATCH with `"Active"` follows
+these same rules. Activations in the same project are serialized before event
+publication, and a partial unique database index enforces the Active-sprint limit.
+
+Activation publishes `SprintActivatedEvent` before saving Active state. Kafka
+failure leaves the sprint New. The event uses the sprint ID as its key and
+camel-case fields `eventId`, `sprintId`, `projectId`, `activatedAt`, and
+`eventType: "SprintActivatedEvent"`. `Kafka:SprintActivatedTopic` defaults to
+`sprint-activated`; `Kafka:SprintActivatedConsumerGroup` defaults to
+`sprint-activated-stories`. Both can be overridden with `Kafka__` environment
+variables. The API hosts a separate listener for this topic, which sets all
+stories in the event's project and sprint to `Ready`, regardless of their previous
+status. Other fields and other sprints' stories remain unchanged.
+
+This listener commits offsets after the database update and handles duplicate
+events idempotently while stories remain Ready. Like closing, publishing and
+saving are not atomic: stories can become Ready even if activation's later
+database save fails. Story updates are asynchronous. The activation and closure
+topics are processed independently; replaying an old activation event can reset
+stories to Ready. No event history or outbox is stored in PostgreSQL.
+
+The API also runs a business-layer Kafka listener on the same `sprint-closed`
+topic. For each `SprintClosedEvent`, it sets every story belonging to the event's
+project and sprint to `Closed`, without changing other story fields. This is
+asynchronous, so stories may briefly remain `Completed` after the close response.
+The update is idempotent: repeated events leave already-Closed stories unchanged.
+The listener commits Kafka offsets only after PostgreSQL accepts the update.
+No events are stored in PostgreSQL.
+
+`Kafka:SprintClosedConsumerGroup` (or `Kafka__SprintClosedConsumerGroup`) defaults
+to `sprint-closed-stories`. Instances sharing the group divide the work; a new
+group reads existing events from the beginning. Malformed events and processing
+failures are logged and stop the host without committing the failed offset.
+Fix the cause and restart the API to replay it; invalid records require operator
+intervention rather than being silently skipped.
+
+Configure `Kafka:BootstrapServers` and `Kafka:SprintClosedTopic` in the API
+configuration (or `Kafka__BootstrapServers` / `Kafka__SprintClosedTopic` environment
+variables). Defaults are `localhost:9092` and `sprint-closed`; Compose uses
+`kafka:19092` in the API container and waits for Kafka to be healthy before
+starting the API. Inside the API container, `localhost` refers to the API itself,
+not the Kafka container. After changing these environment variables, recreate
+the API with `podman compose -p dotnet-rest-api up -d --no-deps api`.
+For the AppHost or a manually started API, start Kafka separately
+and configure its reachable address. The local broker creates the topic
+automatically; provision it explicitly if automatic topic creation is disabled.
+Messages are keyed by sprint ID and contain camel-case JSON:
+
+```json
+{
+  "eventId": "174280cc-76a8-4a33-a9d3-13b08b360ec0",
+  "sprintId": 12,
+  "projectId": 1,
+  "closedAt": "2026-12-28T07:18:25+00:00",
+  "eventType": "SprintClosedEvent"
+}
+```
+
+Kafka publishing and the database update are not atomic. A database failure,
+concurrent state change, or cancellation after publishing can leave an event in
+Kafka without the sprint being Closed. Retrying can publish another event;
+consumers must account for this publish-before-save behavior.
+Consequently, the listener can close stories even if the later sprint-state
+database update fails; it does not wait for the sprint state to become Closed.
+
+The infrastructure tests create and delete isolated databases and Kafka topics.
+To run them, set `TEST_POSTGRES_CONNECTION_STRING` to a PostgreSQL admin connection
+with database creation permissions and `TEST_KAFKA_BOOTSTRAP_SERVERS` to a reachable
+broker, then run:
+
+```powershell
+dotnet test tests/DotnetRestApi.Tests --filter FullyQualifiedName~SprintClosed
+```
+
 Sprint states are represented by an enum internally and remain text in the API
 and database.
 The former global `/api/v1/sprints` routes are no longer available.
@@ -289,6 +409,12 @@ Stories are available only in v1 and require authentication. POST accepts
 `name`, `description` (required but may be empty), and optional `storyPoints`.
 New stories have status `New` and no sprint. PUT replaces only `name`,
 `description`, and `storyPoints`; status and sprint remain unchanged.
+GET `/api/v1/projects/{project-key}/sprints/{sprintId}/stories` returns all stories
+assigned to the sprint, ordered by story ID, using the usual story response
+format. An existing sprint with no stories returns `[]`; a missing project,
+missing sprint, or sprint in another project returns HTTP 404. This endpoint
+requires authentication and works for New, Active, and Closed sprints. Its
+metrics use the story operation `list_by_sprint`.
 The project is selected by its key in the URL, not
 the request body, and a story cannot be moved to another project. The API adds
 `{project-key}: ` to the beginning of the name unless it is already present; the
@@ -299,7 +425,8 @@ exist. A story belonging to a different project returns HTTP 404.
 PUT requires a name and description; omitted story points become null.
 PATCH `/api/v1/projects/{project-key}/stories/{id}/status` accepts
 `{"status":"In preparation"}`. Allowed transitions are `New` -> `In preparation`
--> `Development` -> `Test` -> `Completed`. All other transitions, including
+-> `Ready` -> `Development` -> `Test` -> `Completed`. The direct transition from
+`In preparation` to `Development` is no longer allowed. All other transitions, including
 transitions from `Completed` or `Closed`, return HTTP 409.
 Statuses are represented by an enum internally and remain text in the API and database.
 
@@ -310,10 +437,8 @@ otherwise the API returns HTTP 400. A story must be unassigned before it can be
 assigned to a different sprint. Assigning to or unassigning from a closed sprint
 returns HTTP 409. Repeating the current assignment is a successful no-op.
 
-The `PrefixStoryNames` migration adds the prefix to existing stories. It fails
-without changing data if any resulting name would exceed 200 characters. Its
-rollback retains the names because previously existing prefixes and later edits
-cannot be distinguished.
+Sample story names include the project-key prefix when the story seed migration
+creates them.
 
 A project with sprints or stories cannot be deleted. A sprint with stories
 cannot be deleted. These operations return HTTP 409.
@@ -379,6 +504,8 @@ with each class, interface, or record in its own file.
 
 - `Program.cs`: application startup in the `org.company.api` namespace.
 - `Endpoints/`: per-resource endpoint mappings in `org.company.api.Endpoints`.
+- `ProjectEndpointMetadata.cs`, `SprintEndpointMetadata.cs`, and `StoryEndpointMetadata.cs`:
+  resource-specific endpoint metadata used to record API metrics.
 - `DotnetRestApi.http`: sample requests for all endpoints.
 
 `src/DotnetRestApi.Business` contains business services and references the data project:
@@ -391,7 +518,7 @@ with each class, interface, or record in its own file.
 - `Entities/`: database entities, separate from business and API models.
 - `CatalogDbContext.cs`: table mappings.
 - `Repositories/`: resource-specific reads and writes; reads use no tracking.
-- `Migrations/`: project, sprint, story, and seed migrations with designer files, and the EF Core model snapshot.
+- `Migrations/`: one creation and one seed migration per table, their designer files, and the EF Core model snapshot.
 
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
@@ -432,31 +559,37 @@ dotnet run --project src/DotnetRestApi --urls http://localhost:5000
 ```
 
 The PostgreSQL role must be able to create the database, or the database must
-already exist with schema creation permissions. The `CreateProjects` migration
-creates the projects table, followed by `CreateSprints` for the sprints table.
-The `SeedDefaultProjects` migration adds `Default project` and
-`Dot net rest api project`, using each name as its description. It leaves
-existing projects with matching names unchanged, and rollback retains the
-projects to avoid deleting existing or edited data.
-The `SeedBeerSprints` migration adds 11 consecutive two-week sprints to
-`Dot net rest api project`, starting November 3, 2026; the last ends April 5,
-2027. It sets their states using PostgreSQL's current date when the migration
-runs. States do not update automatically afterward. The migration fails if the
-project is missing or a sprint name already exists in it. Rolling back the seed
-migration retains the sprints, so they must be resolved before reapplying it.
-The `CreateStories` migration adds the stories table and its constraints.
-Rolling it back drops the stories table and deletes its data.
-The story points constraint migration fails if existing stories have values outside
-`1`, `2`, `3`, `5`, `8`, `13`, and `20`. Resolve those values before applying it;
-null remains allowed. The migration does not change story data.
-The `SeedSprintStories` migration replaces all stories assigned to existing
-sprints with six randomly named and described stories per sprint, totaling
-50 points. Stories without a sprint are unchanged. It uses PostgreSQL's current
-date at migration time: past sprints get `Closed`, current sprints get
-`Development`, and future sprints get `New` and `In preparation`. Dates are
-inclusive. Statuses do not advance automatically, and future sprints created
-after the migration are not seeded. Rolling back retains the generated stories
-and cannot restore deleted stories; reapplying replaces sprint stories again.
+already exist with schema creation permissions. Migrations run in this order:
+
+1. `CreateProjects`: creates the projects table and its constraints and indexes.
+2. `CreateSprints`: creates the sprints table, including its project foreign key
+   and a partial unique index allowing at most one Active sprint per project.
+3. `CreateStories`: creates the stories table and its constraints, indexes, and foreign keys,
+   including support for the `Ready` status.
+4. `SeedProjects`: creates `Default project` and `Dot net rest api project`,
+   using each name as its description and assigning keys `DFPRJ` and `DNAPI`, respectively.
+5. `SeedSprints`: creates 11 consecutive two-week beer-named sprints in
+   `Dot net rest api project`, starting November 3, 2026; the last ends April 5, 2027.
+6. `SeedStories`: creates six randomly named and described stories per sprint,
+   totaling 50 points. Story names include their project-key prefix.
+7. `CompleteActiveSprintStories`: sets all stories assigned to Active sprints
+   to `Completed`, leaving sprint states, unassigned stories, and stories in
+   New or Closed sprints unchanged. Rollback retains the completed statuses
+   because previous statuses cannot be recovered.
+
+Sprint states and story statuses use PostgreSQL's current date at migration time.
+Past sprints and their stories are `Closed`; current sprints are `Active` with
+stories initially in `Development`; future sprints are `New` with stories in `New` or
+`In preparation`. Dates are inclusive. States and statuses do not advance
+automatically. `CompleteActiveSprintStories` then completes stories in Active
+sprints once, when the migration runs. Stories added afterward are not
+automatically completed. Resources created afterward are not seeded. Re-running database
+update does not duplicate the sample data. Seed rollbacks retain data to protect
+subsequent edits. Reapplying the seed migrations skips existing sample project
+and sprint names, and sprints that already contain stories. Rolling back a
+table-creation migration drops that table and deletes its data; rolling back
+all migrations drops all three tables.
+
 Migrations are
 applied explicitly in this manual workflow and in Production. The AppHost opts
 into automatic application with `Database__ApplyMigrations=true`, and the API

@@ -72,6 +72,17 @@ services:
       retries: 12
       start_period: 30s
 
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8083}:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -82,12 +93,17 @@ services:
       ConnectionStrings__Postgres: Host=database;Port=5432;Database=dotnet_rest_api;Username=postgres;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD for the local database}
       Authentication__Authority: http://keycloak:8081/realms/projects-api
       Authentication__Audience: projects-api
+      Kafka__BootstrapServers: kafka:19092
+      Kafka__SprintClosedTopic: sprint-closed
+      Kafka__SprintActivatedTopic: sprint-activated
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:
       database:
         condition: service_healthy
       keycloak:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
 
   prometheus:

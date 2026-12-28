@@ -105,6 +105,11 @@ namespace org.company.data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Sprints_ProjectId_Active")
+                        .HasFilter("\"State\" = 'Active'");
+
                     b.HasIndex("ProjectId", "NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("IX_Sprints_ProjectId_NormalizedName");
@@ -167,7 +172,7 @@ namespace org.company.data.Migrations
                         {
                             t.HasCheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
 
-                            t.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Development', 'Test', 'Completed', 'Closed')");
+                            t.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Ready', 'Development', 'Test', 'Completed', 'Closed')");
                         });
                 });
 

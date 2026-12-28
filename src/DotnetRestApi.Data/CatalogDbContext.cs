@@ -8,6 +8,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     public const string ProjectNameUniqueIndex = "IX_Projects_NormalizedName";
     public const string ProjectKeyUniqueIndex = "IX_Projects_Key";
     public const string SprintNameUniqueIndex = "IX_Sprints_ProjectId_NormalizedName";
+    public const string SprintActiveUniqueIndex = "IX_Sprints_ProjectId_Active";
     public const string SprintProjectForeignKey = "FK_Sprints_Projects_ProjectId";
     public const string StoryProjectForeignKey = "fk_stories_project";
     public const string StorySprintForeignKey = "fk_stories_sprint";
@@ -47,6 +48,8 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
             .HasComputedColumnSql("lower(\"Name\")", stored: true);
         sprints.HasIndex(nameof(SprintEntity.ProjectId), "NormalizedName")
             .IsUnique().HasDatabaseName(SprintNameUniqueIndex);
+        sprints.HasIndex(sprint => sprint.ProjectId).IsUnique()
+            .HasFilter("\"State\" = 'Active'").HasDatabaseName(SprintActiveUniqueIndex);
         sprints.HasOne<ProjectEntity>().WithMany()
             .HasForeignKey(sprint => sprint.ProjectId)
             .HasConstraintName(SprintProjectForeignKey)
@@ -55,7 +58,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
         var stories = modelBuilder.Entity<StoryEntity>();
         stories.ToTable("stories", table =>
         {
-            table.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Development', 'Test', 'Completed', 'Closed')");
+            table.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Ready', 'Development', 'Test', 'Completed', 'Closed')");
             table.HasCheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
         });
         stories.HasKey(story => story.Id);

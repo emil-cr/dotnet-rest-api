@@ -8,4 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="../DotnetRestApi.Data/DotnetRestApi.Data.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
+  </ItemGroup>
 </Project>

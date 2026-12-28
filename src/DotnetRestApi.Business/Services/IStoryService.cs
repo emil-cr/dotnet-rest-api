@@ -5,6 +5,7 @@ namespace org.company.business.Services;
 public interface IStoryService
 {
     Task<IReadOnlyList<Story>> GetAllAsync(string projectKey, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Story>> GetBySprintAsync(string projectKey, int sprintId, CancellationToken cancellationToken);
     Task<Story> GetByIdAsync(string projectKey, int id, CancellationToken cancellationToken);
     Task<Story> CreateAsync(string projectKey, string name, string description, int? storyPoints, CancellationToken cancellationToken);
     Task<Story> UpdateAsync(string projectKey, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken);

@@ -67,6 +67,42 @@ public sealed class SprintRepository(CatalogDbContext context, ILogger<SprintRep
             .Where(sprint => sprint.ProjectId == projectId && sprint.Id == id && sprint.State == expectedState)
             .ExecuteUpdateAsync(setters => setters.SetProperty(sprint => sprint.State, state), cancellationToken) > 0;
 
+    public async Task<(SprintEntity? Sprint, SprintActivationError Error)> ActivateSprintAsync(
+        int projectId, int id, Func<SprintEntity, CancellationToken, Task> beforeSave, CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        // Serialize activations before publishing so a competing request cannot emit an event.
+        var projects = await context.Projects.FromSqlInterpolated(
+            $"SELECT * FROM \"Projects\" WHERE \"Id\" = {projectId} FOR UPDATE").ToListAsync(cancellationToken);
+        if (projects.Count == 0)
+        {
+            return (null, SprintActivationError.ProjectNotFound);
+        }
+        var sprints = await context.Sprints.FromSqlInterpolated(
+            $"SELECT * FROM \"Sprints\" WHERE \"ProjectId\" = {projectId} AND \"Id\" = {id} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        var sprint = sprints.SingleOrDefault();
+        if (sprint is null)
+        {
+            return (null, SprintActivationError.SprintNotFound);
+        }
+        if (sprint.State != SprintState.New)
+        {
+            return (null, SprintActivationError.SprintNotNew);
+        }
+        if (await context.Sprints.AnyAsync(item => item.ProjectId == projectId && item.State == SprintState.Active, cancellationToken))
+        {
+            return (null, SprintActivationError.ActiveSprintExists);
+        }
+
+        await beforeSave(sprint, cancellationToken);
+        sprint.State = SprintState.Active;
+        await SaveSprintChangesAsync(projectId, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        logger.LogDebug("Activated sprint {SprintId} in PostgreSQL", id);
+        return (sprint, SprintActivationError.None);
+    }
+
     public async Task<bool> DeleteSprintAsync(int projectId, int id, CancellationToken cancellationToken)
     {
         try

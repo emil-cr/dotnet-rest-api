@@ -1,0 +1,797 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Data.Common;
+using System.Text.Json;
+using Confluent.Kafka;
+using Confluent.Kafka.Admin;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using org.company.api;
+using org.company.api.Endpoints.v1;
+using org.company.api.Endpoints.v1.Models;
+using org.company.api.Middleware;
+using org.company.business;
+using org.company.business.Messaging;
+using org.company.data;
+using org.company.data.Entities;
+using Xunit;
+
+namespace org.company.tests;
+
+public sealed class SprintClosedIntegrationTests
+{
+    [SprintClosedInfrastructureFact]
+    public async Task SeparateMigrationsCreateAndSeedEachTableAndCanBeReapplied()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var applied = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Equal(new[] { "CreateProjects", "CreateSprints", "CreateStories", "SeedProjects", "SeedSprints", "SeedStories", "CompleteActiveSprintStories" },
+            applied.Select(migration => migration[(migration.IndexOf('_') + 1)..]));
+        var projects = await context.Projects.OrderBy(project => project.Id).ToArrayAsync();
+        Assert.Equal(new[] { "Default project", "Dot net rest api project" }, projects.Select(project => project.Name));
+        Assert.Equal(new[] { "DFPRJ", "DNAPI" }, projects.Select(project => project.Key));
+        Assert.All(projects, project =>
+        {
+            Assert.Equal(project.Name, project.Description);
+        });
+        var sprints = await context.Sprints.OrderBy(sprint => sprint.StartDate).ToArrayAsync();
+        Assert.Equal(11, sprints.Length);
+        var today = await context.Database.SqlQuery<DateOnly>($"SELECT CURRENT_DATE AS \"Value\"").SingleAsync();
+        var stories = await context.Stories.ToArrayAsync();
+        Assert.Equal(66, stories.Length);
+        for (var index = 0; index < sprints.Length; index++)
+        {
+            var sprint = sprints[index];
+            Assert.Equal(projects[1].Id, sprint.ProjectId);
+            Assert.Equal(new DateOnly(2026, 11, 3).AddDays(index * 14), sprint.StartDate);
+            Assert.Equal(sprint.StartDate.AddDays(13), sprint.EndDate);
+            Assert.Equal(today < sprint.StartDate ? SprintState.New
+                : today > sprint.EndDate ? SprintState.Closed : SprintState.Active, sprint.State);
+            var assigned = stories.Where(story => story.SprintId == sprint.Id).ToArray();
+            Assert.Equal(6, assigned.Length);
+            Assert.Equal(50, assigned.Sum(story => story.StoryPoints));
+            Assert.All(assigned, story =>
+            {
+                Assert.StartsWith(projects[1].Key + ": ", story.Name);
+                Assert.Equal(projects[1].Id, story.ProjectId);
+                Assert.False(string.IsNullOrWhiteSpace(story.Description));
+            });
+            if (sprint.State == SprintState.Closed)
+            {
+                Assert.All(assigned, story => Assert.Equal(StoryStatus.Closed, story.Status));
+            }
+            else if (sprint.State == SprintState.Active)
+            {
+                Assert.All(assigned, story => Assert.Equal(StoryStatus.Completed, story.Status));
+            }
+            else
+            {
+                Assert.Equal(3, assigned.Count(story => story.Status == StoryStatus.New));
+                Assert.Equal(3, assigned.Count(story => story.Status == StoryStatus.InPreparation));
+            }
+        }
+
+        await context.Database.MigrateAsync();
+        Assert.Equal(2, await context.Projects.CountAsync());
+        Assert.Equal(11, await context.Sprints.CountAsync());
+        Assert.Equal(66, await context.Stories.CountAsync());
+        await context.GetService<IMigrator>().MigrateAsync(applied[2]);
+        await context.Database.MigrateAsync();
+        Assert.Equal(2, await context.Projects.CountAsync());
+        Assert.Equal(11, await context.Sprints.CountAsync());
+        Assert.Equal(66, await context.Stories.CountAsync());
+        await context.GetService<IMigrator>().MigrateAsync("0");
+        var remaining = await context.Database.SqlQuery<int>($"""
+            SELECT count(*)::integer AS "Value"
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name IN ('Projects', 'Sprints', 'stories')
+            """).SingleAsync();
+        Assert.Equal(0, remaining);
+        for (var index = 0; index < applied.Length; index++)
+        {
+            await context.GetService<IMigrator>().MigrateAsync(applied[index]);
+            var tables = await context.Database.SqlQuery<int>($"""
+                SELECT count(*)::integer AS "Value"
+                FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_name IN ('Projects', 'Sprints', 'stories')
+                """).SingleAsync();
+            Assert.Equal(Math.Min(index + 1, 3), tables);
+            var activeIndexes = await context.Database.SqlQuery<int>($"""
+                SELECT count(*)::integer AS "Value"
+                FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = 'Sprints'
+                  AND indexname = {CatalogDbContext.SprintActiveUniqueIndex}
+                  AND indexdef LIKE 'CREATE UNIQUE INDEX%'
+                """).SingleAsync();
+            Assert.Equal(index >= 1 ? 1 : 0, activeIndexes);
+            Assert.Equal(index >= 3 ? 2 : 0, await context.Projects.CountAsync());
+            if (index >= 1)
+            {
+                Assert.Equal(index >= 4 ? 11 : 0, await context.Sprints.CountAsync());
+            }
+            if (index >= 2)
+            {
+                Assert.Equal(index >= 5 ? 66 : 0, await context.Stories.CountAsync());
+            }
+        }
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task CompletesOnlyStoriesInActiveSprintsAndPreservesTheirOtherFields()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var migrations = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
+        await context.GetService<IMigrator>().MigrateAsync(migrations.Single(migration => migration.EndsWith("_SeedStories", StringComparison.Ordinal)));
+        var sprints = new[] { SprintState.Active, SprintState.New, SprintState.Closed }
+            .Select(state => new SprintEntity
+            {
+                Name = $"Migration test {state}", ProjectId = 1, State = state,
+                StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+            }).ToArray();
+        context.Sprints.AddRange(sprints);
+        await context.SaveChangesAsync();
+        foreach (var status in Enum.GetValues<StoryStatus>())
+        {
+            context.Stories.Add(new StoryEntity
+            {
+                Name = $"DFPRJ: {status}", Description = "Preserve details", ProjectId = 1,
+                SprintId = sprints[0].Id, Status = status, StoryPoints = 8
+            });
+        }
+        context.Stories.AddRange(
+            new StoryEntity
+            {
+                Name = "New sprint story", Description = "", ProjectId = 1,
+                SprintId = sprints[1].Id, Status = StoryStatus.Development
+            },
+            new StoryEntity
+            {
+                Name = "Closed sprint story", Description = "", ProjectId = 1,
+                SprintId = sprints[2].Id, Status = StoryStatus.Closed
+            },
+            new StoryEntity
+            {
+                Name = "Unassigned story", Description = "", ProjectId = 1, Status = StoryStatus.Test
+            });
+        await context.SaveChangesAsync();
+        var before = await context.Stories.AsNoTracking().Where(story => story.ProjectId == 1)
+            .OrderBy(story => story.Id).ToArrayAsync();
+
+        await context.Database.MigrateAsync();
+        var after = await context.Stories.AsNoTracking().Where(story => story.ProjectId == 1)
+            .OrderBy(story => story.Id).ToArrayAsync();
+        Assert.Equal(before.Length, after.Length);
+        for (var index = 0; index < before.Length; index++)
+        {
+            var expected = before[index];
+            var actual = after[index];
+            Assert.Equal(expected.SprintId == sprints[0].Id ? StoryStatus.Completed : expected.Status, actual.Status);
+            Assert.Equal((expected.Id, expected.Name, expected.Description, expected.ProjectId, expected.SprintId, expected.StoryPoints),
+                (actual.Id, actual.Name, actual.Description, actual.ProjectId, actual.SprintId, actual.StoryPoints));
+        }
+        Assert.Equal(new[] { SprintState.Active, SprintState.New, SprintState.Closed },
+            await context.Sprints.AsNoTracking().Where(sprint => sprint.ProjectId == 1)
+                .OrderBy(sprint => sprint.Id).Select(sprint => sprint.State).ToArrayAsync());
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task CreateStoriesAllowsReadyBeforeSeedsAndPreservesItDuringLaterMigrations()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var migrations = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
+        await context.GetService<IMigrator>().MigrateAsync("0");
+        await context.GetService<IMigrator>().MigrateAsync(migrations.Single(migration => migration.EndsWith("_CreateStories", StringComparison.Ordinal)));
+        var project = new ProjectEntity { Key = "RDYPR", Name = "Ready project", Description = "" };
+        context.Projects.Add(project);
+        await context.SaveChangesAsync();
+        var readyStory = new StoryEntity
+        {
+            Name = "Ready story", Description = "Preserve details", ProjectId = project.Id,
+            Status = StoryStatus.Ready, StoryPoints = 5
+        };
+        context.Stories.Add(readyStory);
+        await context.SaveChangesAsync();
+        var before = await context.Stories.AsNoTracking().SingleAsync();
+        Assert.Equal(StoryStatus.Ready, before.Status);
+
+        await context.Database.MigrateAsync();
+        var after = await context.Stories.AsNoTracking().SingleAsync(story => story.Id == readyStory.Id);
+        Assert.Equal(StoryStatus.Ready, after.Status);
+        Assert.Equal((before.Id, before.Name, before.Description, before.ProjectId, before.SprintId, before.StoryPoints),
+            (after.Id, after.Name, after.Description, after.ProjectId, after.SprintId, after.StoryPoints));
+    }
+
+    [SprintClosedInfrastructureFact]
+    public Task ConsumerReplaysFailedUpdatesAndClosesOnlyMatchingStories() =>
+        VerifyConsumerReplaysFailedUpdatesAsync(activated: false);
+
+    [SprintClosedInfrastructureFact]
+    public Task ActivatedConsumerReplaysFailedUpdatesAndReadiesOnlyMatchingStories() =>
+        VerifyConsumerReplaysFailedUpdatesAsync(activated: true);
+
+    private static async Task VerifyConsumerReplaysFailedUpdatesAsync(bool activated)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var topic = "sprint-closed-listener-" + Guid.NewGuid().ToString("N");
+        var group = Guid.NewGuid().ToString("N");
+        var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        try
+        {
+            await using var context = database.CreateContext();
+            var sprint = new SprintEntity
+            {
+                Name = "Listener sprint", ProjectId = 1, State = SprintState.Active,
+                StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+            };
+            context.Sprints.Add(sprint);
+            await context.SaveChangesAsync();
+            context.Stories.AddRange(Enum.GetValues<StoryStatus>().Select(status => new StoryEntity
+            {
+                Name = $"Listener {status}", Description = "Preserve details", StoryPoints = 8,
+                ProjectId = 1, SprintId = sprint.Id, Status = status
+            }));
+            context.Stories.Add(new StoryEntity
+            {
+                Name = "Unassigned", Description = "", ProjectId = 1, Status = StoryStatus.Test
+            });
+            await context.SaveChangesAsync();
+            var before = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync();
+            object message = activated
+                ? new SprintActivatedEvent(Guid.NewGuid(), sprint.Id, 1, DateTimeOffset.UtcNow)
+                : new SprintClosedEvent(Guid.NewGuid(), sprint.Id, 1, DateTimeOffset.UtcNow);
+            var expectedStatus = activated ? StoryStatus.Ready : StoryStatus.Closed;
+            using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = bootstrapServers }).Build();
+            await producer.ProduceAsync(topic, new Message<string, string>
+            {
+                Key = sprint.Id.ToString(), Value = JsonSerializer.Serialize(message, JsonSerializerOptions.Web)
+            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var offsets = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers, GroupId = group, EnableAutoCommit = false
+            }).Build();
+            var partition = new TopicPartition(topic, 0);
+            await using (var failedServices = CreateListenerServices(database, bootstrapServers, topic, group, new FailingStoryUpdateInterceptor(), activated))
+            {
+                var listener = failedServices.GetServices<IHostedService>().OfType<BackgroundService>().Single();
+                await listener.StartAsync(timeout.Token);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+                Assert.Equal(Offset.Unset, offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset);
+                Assert.Equal(before.Select(story => story.Status),
+                    await context.Stories.AsNoTracking().OrderBy(story => story.Id).Select(story => story.Status).ToArrayAsync());
+            }
+            await using (var services = CreateListenerServices(database, bootstrapServers, topic, group, activated: activated))
+            {
+                var listener = services.GetServices<IHostedService>().OfType<BackgroundService>().Single();
+                await listener.StartAsync(timeout.Token);
+                try
+                {
+                    await producer.ProduceAsync(topic, new Message<string, string>
+                    {
+                        Key = sprint.Id.ToString(), Value = JsonSerializer.Serialize(message, JsonSerializerOptions.Web)
+                    });
+                    while (offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset != new Offset(2))
+                    {
+                        await Task.Delay(100, timeout.Token);
+                    }
+                    var after = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync(timeout.Token);
+                    Assert.Equal(before.Length, after.Length);
+                    for (var index = 0; index < before.Length; index++)
+                    {
+                        var expected = before[index];
+                        var actual = after[index];
+                        Assert.Equal(expected.ProjectId == 1 && expected.SprintId == sprint.Id ? expectedStatus : expected.Status, actual.Status);
+                        Assert.Equal((expected.Id, expected.Name, expected.Description, expected.ProjectId, expected.SprintId, expected.StoryPoints),
+                            (actual.Id, actual.Name, actual.Description, actual.ProjectId, actual.SprintId, actual.StoryPoints));
+                    }
+                    Assert.Equal(SprintState.Active, await context.Sprints.AsNoTracking()
+                        .Where(item => item.Id == sprint.Id).Select(item => item.State).SingleAsync(timeout.Token));
+                    var storyId = before.First(story => story.SprintId == sprint.Id).Id;
+                    await context.Stories.Where(story => story.Id == storyId)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Completed), timeout.Token);
+                    object wrongProjectMessage = message switch
+                    {
+                        SprintActivatedEvent item => item with { EventId = Guid.NewGuid(), ProjectId = 2 },
+                        SprintClosedEvent item => item with { EventId = Guid.NewGuid(), ProjectId = 2 },
+                        _ => throw new InvalidOperationException("Unexpected test event.")
+                    };
+                    await producer.ProduceAsync(topic, new Message<string, string>
+                    {
+                        Key = sprint.Id.ToString(),
+                        Value = JsonSerializer.Serialize(wrongProjectMessage, JsonSerializerOptions.Web)
+                    }, timeout.Token);
+                    while (offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset != new Offset(3))
+                    {
+                        await Task.Delay(100, timeout.Token);
+                    }
+                    Assert.Equal(StoryStatus.Completed, await context.Stories.AsNoTracking()
+                        .Where(story => story.Id == storyId).Select(story => story.Status).SingleAsync(timeout.Token));
+                }
+                finally
+                {
+                    await listener.StopAsync(CancellationToken.None);
+                }
+            }
+        }
+        finally
+        {
+            await admin.DeleteTopicsAsync([topic]);
+        }
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task ConsumerRejectsWrongEventTypeWithoutCommitting()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var topic = "sprint-closed-invalid-" + Guid.NewGuid().ToString("N");
+        var group = Guid.NewGuid().ToString("N");
+        var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        try
+        {
+            await using var context = database.CreateContext();
+            var storyId = await context.Stories.Where(story => story.SprintId == 1)
+                .Select(story => story.Id).FirstAsync();
+            await context.Stories.Where(story => story.Id == storyId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Completed));
+            using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = bootstrapServers }).Build();
+            await producer.ProduceAsync(topic, new Message<string, string>
+            {
+                Key = "1", Value = JsonSerializer.Serialize(new
+                {
+                    eventId = Guid.NewGuid(), sprintId = 1, projectId = 2,
+                    closedAt = DateTimeOffset.UtcNow, eventType = "OtherEvent"
+                })
+            });
+            await using var services = CreateListenerServices(database, bootstrapServers, topic, group);
+            var listener = services.GetServices<IHostedService>().OfType<KafkaSprintClosedConsumer>().Single();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await listener.StartAsync(timeout.Token);
+            await Assert.ThrowsAsync<JsonException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+            using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers, GroupId = group, EnableAutoCommit = false
+            }).Build();
+            Assert.Equal(Offset.Unset, consumer.Committed([new TopicPartition(topic, 0)], TimeSpan.FromSeconds(10)).Single().Offset);
+            Assert.Equal(StoryStatus.Completed, await context.Stories.AsNoTracking()
+                .Where(story => story.Id == storyId).Select(story => story.Status).SingleAsync());
+        }
+        finally
+        {
+            await admin.DeleteTopicsAsync([topic]);
+        }
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task ActivateApiPublishesEventAndReadiesOnlySprintStories()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var topic = "sprint-activated-test-" + Guid.NewGuid().ToString("N");
+        var closedTopic = topic + "-closed";
+        var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
+        await admin.CreateTopicsAsync(new[] { topic, closedTopic }
+            .Select(name => new TopicSpecification { Name = name, NumPartitions = 1, ReplicationFactor = 1 }));
+        try
+        {
+            await using var context = database.CreateContext();
+            var sprint = new SprintEntity
+            {
+                Name = "Activation sprint", ProjectId = 1, State = SprintState.New,
+                StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+            };
+            var other = new SprintEntity
+            {
+                Name = "Other sprint", ProjectId = 1, State = SprintState.New,
+                StartDate = sprint.StartDate, EndDate = sprint.EndDate
+            };
+            context.Sprints.AddRange(sprint, other);
+            await context.SaveChangesAsync();
+            context.Stories.AddRange(Enum.GetValues<StoryStatus>().Select(status => new StoryEntity
+            {
+                Name = $"Activation {status}", Description = "Preserve details", ProjectId = 1,
+                SprintId = sprint.Id, Status = status, StoryPoints = 8
+            }));
+            context.Stories.AddRange(
+                new StoryEntity { Name = "Other sprint story", Description = "", ProjectId = 1, SprintId = other.Id, Status = StoryStatus.Development },
+                new StoryEntity { Name = "Unassigned story", Description = "", ProjectId = 1, Status = StoryStatus.Test });
+            await context.SaveChangesAsync();
+            var before = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync();
+            await using var app = CreateSprintApplication(database, bootstrapServers, closedTopic, topic);
+            await app.StartAsync();
+            using var client = app.GetTestClient();
+            client.Authenticate();
+            using var response = await client.PostAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("Active", (await response.Content.ReadFromJsonAsync<Sprint>())!.State);
+            using var rejected = await client.PatchAsJsonAsync($"/api/v1/projects/DFPRJ/sprints/{other.Id}/state", new { state = "Active" });
+            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+
+            using var observer = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers, GroupId = Guid.NewGuid().ToString("N"),
+                AutoOffsetReset = AutoOffsetReset.Earliest, EnableAutoCommit = false
+            }).Build();
+            observer.Subscribe(topic);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var delivered = observer.Consume(timeout.Token);
+            var message = JsonSerializer.Deserialize<SprintActivatedEvent>(delivered.Message.Value, JsonSerializerOptions.Web)!;
+            Assert.Equal(sprint.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), delivered.Message.Key);
+            Assert.Equal((1, sprint.Id), (message.ProjectId, message.SprintId));
+            Assert.NotEqual(Guid.Empty, message.EventId);
+            Assert.NotEqual(default, message.ActivatedAt);
+            using var json = JsonDocument.Parse(delivered.Message.Value);
+            Assert.Equal("SprintActivatedEvent", json.RootElement.GetProperty("eventType").GetString());
+            using var producer = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = bootstrapServers }).Build();
+            await producer.ProduceAsync(topic, new Message<string, string> { Key = delivered.Message.Key, Value = delivered.Message.Value }, timeout.Token);
+            using var offsets = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers, GroupId = app.Configuration["Kafka:SprintActivatedConsumerGroup"],
+                EnableAutoCommit = false
+            }).Build();
+            var partition = new TopicPartition(topic, 0);
+            while (offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset != new Offset(2))
+                await Task.Delay(100, timeout.Token);
+            var after = await context.Stories.AsNoTracking().OrderBy(story => story.Id).ToArrayAsync(timeout.Token);
+            Assert.Equal(before.Length, after.Length);
+            for (var index = 0; index < before.Length; index++)
+            {
+                var expected = before[index];
+                var actual = after[index];
+                Assert.Equal(expected.ProjectId == 1 && expected.SprintId == sprint.Id ? StoryStatus.Ready : expected.Status, actual.Status);
+                Assert.Equal((expected.Id, expected.Name, expected.Description, expected.ProjectId, expected.SprintId, expected.StoryPoints),
+                    (actual.Id, actual.Name, actual.Description, actual.ProjectId, actual.SprintId, actual.StoryPoints));
+            }
+            var storyId = before.First(story => story.SprintId == sprint.Id).Id;
+            await context.Stories.Where(story => story.Id == storyId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Development), timeout.Token);
+            await producer.ProduceAsync(topic, new Message<string, string>
+            {
+                Key = delivered.Message.Key,
+                Value = JsonSerializer.Serialize(message with { ProjectId = 2, EventId = Guid.NewGuid() }, JsonSerializerOptions.Web)
+            }, timeout.Token);
+            while (offsets.Committed([partition], TimeSpan.FromSeconds(10)).Single().Offset != new Offset(3))
+                await Task.Delay(100, timeout.Token);
+            Assert.Equal(StoryStatus.Development, await context.Stories.AsNoTracking()
+                .Where(story => story.Id == storyId).Select(story => story.Status).SingleAsync(timeout.Token));
+            Assert.Equal(SprintState.Active, await context.Sprints.AsNoTracking()
+                .Where(item => item.Id == sprint.Id).Select(item => item.State).SingleAsync(timeout.Token));
+            Assert.Equal(3, observer.QueryWatermarkOffsets(partition, TimeSpan.FromSeconds(10)).High.Value);
+            string[] metricLines;
+            do
+            {
+                metricLines = (await client.GetStringAsync("/metrics", timeout.Token)).Split('\n')
+                    .Select(line => line.TrimEnd('\r')).ToArray();
+                if (metricLines.Any(line => line.StartsWith("kafka_consumer_messages_total{", StringComparison.Ordinal)
+                    && line.Contains($"kafka_topic=\"{topic}\"", StringComparison.Ordinal) && line.EndsWith("} 3", StringComparison.Ordinal))
+                    && metricLines.Any(line => line.StartsWith("kafka_consumer_process_duration_seconds_count{", StringComparison.Ordinal)
+                        && line.Contains($"kafka_topic=\"{topic}\"", StringComparison.Ordinal) && line.EndsWith("} 3", StringComparison.Ordinal)))
+                    break;
+                await Task.Delay(100, timeout.Token);
+            } while (true);
+            MetricAssertions.HasValue(metricLines, "kafka_producer_messages_total", "1",
+                $"kafka_topic=\"{topic}\"", "event_type=\"SprintActivatedEvent\"", "outcome=\"success\"");
+            MetricAssertions.HasValue(metricLines, "kafka_producer_publish_duration_seconds_count", "1", $"kafka_topic=\"{topic}\"");
+            MetricAssertions.HasValue(metricLines, "kafka_consumer_messages_total", "3",
+                $"kafka_topic=\"{topic}\"", "event_type=\"SprintActivatedEvent\"", "outcome=\"success\"");
+            MetricAssertions.HasValue(metricLines, "kafka_consumer_process_duration_seconds_count", "3", $"kafka_topic=\"{topic}\"");
+            MetricAssertions.HasValue(metricLines, "kafka_consumer_stories_updated_total",
+                Enum.GetValues<StoryStatus>().Count(status => status != StoryStatus.Ready).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                $"kafka_topic=\"{topic}\"");
+            observer.Close();
+            await app.StopAsync();
+        }
+        finally
+        {
+            await admin.DeleteTopicsAsync([topic, closedTopic]);
+        }
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task ConcurrentActivationsPublishOnlyForWinnerAndPublishingFailureRollsBack()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var topic = "sprint-activated-race-" + Guid.NewGuid().ToString("N");
+        var closedTopic = topic + "-closed";
+        var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
+        await admin.CreateTopicsAsync(new[] { topic, closedTopic }
+            .Select(name => new TopicSpecification { Name = name, NumPartitions = 1, ReplicationFactor = 1 }));
+        try
+        {
+            await using var context = database.CreateContext();
+            var sprints = new[] { "First activation", "Second activation" }.Select(name => new SprintEntity
+            {
+                Name = name, ProjectId = 1, State = SprintState.New,
+                StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14)
+            }).ToArray();
+            context.Sprints.AddRange(sprints);
+            await context.SaveChangesAsync();
+            await using (var services = CreateListenerServices(database, bootstrapServers, closedTopic, Guid.NewGuid().ToString("N")))
+            {
+                await using var scope = services.CreateAsyncScope();
+                var repository = scope.ServiceProvider.GetRequiredService<org.company.data.Repositories.ISprintRepository>();
+                await Assert.ThrowsAsync<KafkaException>(() => repository.ActivateSprintAsync(1, sprints[0].Id,
+                    (_, _) => throw new KafkaException(new Error(ErrorCode.Local_MsgTimedOut)), CancellationToken.None));
+                Assert.Equal(0, await context.Sprints.CountAsync(item => item.ProjectId == 1 && item.State == SprintState.Active));
+            }
+            await using var app = CreateSprintApplication(database, bootstrapServers, closedTopic, topic);
+            await app.StartAsync();
+            using var client = app.GetTestClient();
+            client.Authenticate();
+            var responses = await Task.WhenAll(sprints.Select(sprint =>
+                client.PostAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null)));
+            try
+            {
+                Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+                Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+                Assert.Equal(1, await context.Sprints.CountAsync(item => item.ProjectId == 1 && item.State == SprintState.Active));
+                var loserId = await context.Sprints.AsNoTracking()
+                    .Where(item => item.ProjectId == 1 && item.State == SprintState.New).Select(item => item.Id).SingleAsync();
+                var exception = await Assert.ThrowsAsync<PostgresException>(() => context.Sprints.Where(item => item.Id == loserId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, SprintState.Active)));
+                Assert.Equal(PostgresErrorCodes.UniqueViolation, exception.SqlState);
+                Assert.Equal(CatalogDbContext.SprintActiveUniqueIndex, exception.ConstraintName);
+                using var observer = new ConsumerBuilder<string, string>(new ConsumerConfig
+                {
+                    BootstrapServers = bootstrapServers, GroupId = Guid.NewGuid().ToString("N"), EnableAutoCommit = false
+                }).Build();
+                Assert.Equal(1, observer.QueryWatermarkOffsets(new TopicPartition(topic, 0), TimeSpan.FromSeconds(10)).High.Value);
+            }
+            finally
+            {
+                foreach (var response in responses)
+                    response.Dispose();
+            }
+            await app.StopAsync();
+        }
+        finally
+        {
+            await admin.DeleteTopicsAsync([topic, closedTopic]);
+        }
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task CloseApiPublishesEventAndSavesClosedState()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var topic = "sprint-closed-test-" + Guid.NewGuid().ToString("N");
+        var bootstrapServers = Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")!;
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = bootstrapServers }).Build();
+        await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        try
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+            builder.WebHost.UseTestServer();
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kafka:BootstrapServers"] = bootstrapServers,
+                ["Kafka:SprintClosedTopic"] = topic,
+                ["Kafka:SprintClosedConsumerGroup"] = Guid.NewGuid().ToString("N")
+            });
+            builder.Services.AddApiValidation();
+            builder.Services.AddProblemDetails();
+            builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
+            builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+            builder.Services.AddTestAuthentication();
+            builder.Services.AddAuthorizationBuilder()
+                .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            builder.Services.AddBusinessServices(database.ConnectionString);
+            builder.Services.AddSprintClosedPublishing(builder.Configuration);
+            builder.Services.AddSingleton<ISprintActivatedPublisher, TestSprintActivatedPublisher>();
+            builder.Services.AddSprintClosedListening();
+            await using var app = builder.Build();
+            app.UseExceptionHandler();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.MapGroup("/api/v1").MapSprints();
+            await app.StartAsync();
+            using var client = app.GetTestClient();
+            client.Authenticate();
+
+            using var created = await client.PostAsJsonAsync("/api/v1/projects/DFPRJ/sprints",
+                new { name = "Integration sprint", startDate = "2026-12-01", endDate = "2026-12-14" });
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            var sprint = (await created.Content.ReadFromJsonAsync<Sprint>())!;
+            var path = $"/api/v1/projects/DFPRJ/sprints/{sprint.Id}";
+            using var activated = await client.PatchAsJsonAsync(path + "/state", new { state = "Active" });
+            Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
+            await using (var setup = database.CreateContext())
+            {
+                setup.Stories.Add(new StoryEntity
+                {
+                    Name = "Assigned story", Description = "", ProjectId = 1,
+                    SprintId = sprint.Id, Status = StoryStatus.Development
+                });
+                await setup.SaveChangesAsync();
+                using var rejected = await client.PostAsync(path + "/close", null);
+                Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+                Assert.Equal(SprintState.Active, await setup.Sprints.AsNoTracking()
+                    .Where(item => item.Id == sprint.Id).Select(item => item.State).SingleAsync());
+                await setup.Stories.Where(story => story.SprintId == sprint.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Completed));
+            }
+            using var closed = await client.PostAsync(path + "/close", null);
+            Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+            using var duplicate = await client.PatchAsync(path + "/close", null);
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+            using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
+            {
+                BootstrapServers = bootstrapServers,
+                GroupId = Guid.NewGuid().ToString("N"),
+                AutoOffsetReset = AutoOffsetReset.Earliest,
+                EnableAutoCommit = false
+            }).Build();
+            consumer.Subscribe(topic);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var delivered = consumer.Consume(timeout.Token);
+            var message = JsonSerializer.Deserialize<org.company.business.Messaging.SprintClosedEvent>(
+                delivered.Message.Value, JsonSerializerOptions.Web)!;
+            Assert.Equal(sprint.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), delivered.Message.Key);
+            using var json = JsonDocument.Parse(delivered.Message.Value);
+            Assert.Equal("SprintClosedEvent", json.RootElement.GetProperty("eventType").GetString());
+            Assert.Equal(sprint.Id, message.SprintId);
+            Assert.Equal(1, message.ProjectId);
+            Assert.NotEqual(Guid.Empty, message.EventId);
+
+            await using var context = database.CreateContext();
+            Assert.Equal(SprintState.Closed, await context.Sprints
+                .Where(item => item.Id == sprint.Id).Select(item => item.State).SingleAsync(timeout.Token));
+            while (await context.Stories.AsNoTracking().AnyAsync(
+                story => story.ProjectId == 1 && story.SprintId == sprint.Id && story.Status != StoryStatus.Closed, timeout.Token))
+            {
+                await Task.Delay(100, timeout.Token);
+            }
+            Assert.Equal(1, await context.Stories.CountAsync(story => story.ProjectId == 1
+                && story.SprintId == sprint.Id && story.Status == StoryStatus.Closed, timeout.Token));
+            await app.StopAsync();
+            consumer.Close();
+        }
+        finally
+        {
+            await admin.DeleteTopicsAsync([topic]);
+        }
+    }
+
+    private static WebApplication CreateSprintApplication(
+        TestDatabase database, string bootstrapServers, string closedTopic, string activatedTopic)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Kafka:BootstrapServers"] = bootstrapServers,
+            ["Kafka:SprintClosedTopic"] = closedTopic,
+            ["Kafka:SprintActivatedTopic"] = activatedTopic,
+            ["Kafka:SprintClosedConsumerGroup"] = Guid.NewGuid().ToString("N"),
+            ["Kafka:SprintActivatedConsumerGroup"] = Guid.NewGuid().ToString("N")
+        });
+        builder.Services.AddApiValidation();
+        builder.Services.AddApiMetrics(builder.Configuration);
+        builder.Services.AddProblemDetails();
+        builder.Services.AddExceptionHandler<NotFoundExceptionHandler>();
+        builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+        builder.Services.AddTestAuthentication();
+        builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        builder.Services.AddBusinessServices(database.ConnectionString);
+        builder.Services.AddSprintClosedPublishing(builder.Configuration);
+        builder.Services.AddSprintActivatedPublishing(builder.Configuration);
+        builder.Services.AddSprintClosedListening();
+        builder.Services.AddSprintActivatedListening();
+        var app = builder.Build();
+        app.UseExceptionHandler();
+        app.UseRouting();
+        app.UseApiMetrics();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapApiMetrics();
+        app.MapGroup("/api/v1").MapSprints();
+        return app;
+    }
+
+    private static ServiceProvider CreateListenerServices(
+        TestDatabase database, string bootstrapServers, string topic, string group, DbCommandInterceptor? interceptor = null, bool activated = false)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Kafka:BootstrapServers"] = bootstrapServers,
+            ["Kafka:SprintClosedTopic"] = topic,
+            ["Kafka:SprintClosedConsumerGroup"] = group,
+            ["Kafka:SprintActivatedTopic"] = topic,
+            ["Kafka:SprintActivatedConsumerGroup"] = group
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddBusinessServices(database.ConnectionString);
+        services.AddSprintClosedPublishing(configuration);
+        services.AddSprintActivatedPublishing(configuration);
+        if (activated)
+            services.AddSprintActivatedListening();
+        else
+            services.AddSprintClosedListening();
+        if (interceptor is not null)
+        {
+            services.AddDbContext<CatalogDbContext>(options => options.AddInterceptors(interceptor));
+        }
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class FailingStoryUpdateInterceptor : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated story update failure.");
+    }
+
+    private sealed class TestDatabase(string adminConnectionString, string name, string connectionString) : IAsyncDisposable
+    {
+        public string ConnectionString => connectionString;
+        public CatalogDbContext CreateContext() =>
+            new(new DbContextOptionsBuilder<CatalogDbContext>().UseNpgsql(ConnectionString).Options);
+
+        public static async Task<TestDatabase> CreateAsync()
+        {
+            var adminConnectionString = Environment.GetEnvironmentVariable("TEST_POSTGRES_CONNECTION_STRING")!;
+            var name = "sprint_closed_test_" + Guid.NewGuid().ToString("N");
+            await using var admin = new NpgsqlConnection(adminConnectionString);
+            await admin.OpenAsync();
+            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", admin);
+            await command.ExecuteNonQueryAsync();
+            var connectionString = new NpgsqlConnectionStringBuilder(adminConnectionString) { Database = name }.ConnectionString;
+            var database = new TestDatabase(adminConnectionString, name, connectionString);
+            var initialized = false;
+            try
+            {
+                await using var context = database.CreateContext();
+                await context.Database.MigrateAsync();
+                initialized = true;
+                return database;
+            }
+            finally
+            {
+                if (!initialized)
+                {
+                    await database.DisposeAsync();
+                }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await using var admin = new NpgsqlConnection(adminConnectionString);
+            await admin.OpenAsync();
+            await using var command = new NpgsqlCommand($"DROP DATABASE \"{name}\" WITH (FORCE)", admin);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+}
+
+internal sealed class SprintClosedInfrastructureFactAttribute : FactAttribute
+{
+    public SprintClosedInfrastructureFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TEST_POSTGRES_CONNECTION_STRING"))
+            || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TEST_KAFKA_BOOTSTRAP_SERVERS")))
+        {
+            Skip = "Set TEST_POSTGRES_CONNECTION_STRING and TEST_KAFKA_BOOTSTRAP_SERVERS to run isolated infrastructure tests.";
+        }
+    }
+}

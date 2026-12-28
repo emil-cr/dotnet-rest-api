@@ -11,11 +11,6 @@ namespace org.company.data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddUniqueConstraint(
-                name: "AK_Sprints_Id_ProjectId",
-                table: "Sprints",
-                columns: new[] { "Id", "ProjectId" });
-
             migrationBuilder.CreateTable(
                 name: "stories",
                 columns: table => new
@@ -32,8 +27,8 @@ namespace org.company.data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_stories", x => x.id);
-                    table.CheckConstraint("stories_nonnegative_points", "story_points >= 0");
-                    table.CheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Development', 'Test', 'Completed', 'Closed')");
+                    table.CheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
+                    table.CheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Ready', 'Development', 'Test', 'Completed', 'Closed')");
                     table.ForeignKey(
                         name: "fk_stories_project",
                         column: x => x.project_id,
@@ -64,10 +59,6 @@ namespace org.company.data.Migrations
         {
             migrationBuilder.DropTable(
                 name: "stories");
-
-            migrationBuilder.DropUniqueConstraint(
-                name: "AK_Sprints_Id_ProjectId",
-                table: "Sprints");
         }
     }
 }

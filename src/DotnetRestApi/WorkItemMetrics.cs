@@ -16,16 +16,11 @@ public sealed class WorkItemMetrics : IDisposable
         stories = new ApiMetricSet(meter, "stories", "story.operation");
     }
 
-    public void Record(WorkItemEndpointMetadata endpoint, int statusCode, double elapsedSeconds, int? projectId)
-    {
-        var metrics = endpoint.Resource switch
-        {
-            WorkItemResource.Sprint => sprints,
-            WorkItemResource.Story => stories,
-            _ => throw new InvalidOperationException($"Unknown work item resource: {endpoint.Resource}")
-        };
-        metrics.Record(endpoint.Version, endpoint.Operation, statusCode, elapsedSeconds, projectId);
-    }
+    public void Record(SprintEndpointMetadata endpoint, int statusCode, double elapsedSeconds, int? projectId) =>
+        sprints.Record(endpoint.Version, endpoint.Operation, statusCode, elapsedSeconds, projectId);
+
+    public void Record(StoryEndpointMetadata endpoint, int statusCode, double elapsedSeconds) =>
+        stories.Record(endpoint.Version, endpoint.Operation, statusCode, elapsedSeconds);
 
     public void Dispose() => meter.Dispose();
 }

@@ -19,6 +19,16 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
     public async Task<StoryEntity?> GetStoryByIdAsync(int projectId, int id, CancellationToken cancellationToken) =>
         await context.Stories.AsNoTracking().SingleOrDefaultAsync(story => story.ProjectId == projectId && story.Id == id, cancellationToken);
 
+    public async Task<IReadOnlyList<StoryEntity>> GetStoriesBySprintIdAsync(
+        int projectId, int sprintId, CancellationToken cancellationToken)
+    {
+        var stories = await context.Stories.AsNoTracking()
+            .Where(story => story.ProjectId == projectId && story.SprintId == sprintId)
+            .OrderBy(story => story.Id).ToListAsync(cancellationToken);
+        logger.LogDebug("PostgreSQL returned {StoryCount} stories for sprint {SprintId}", stories.Count, sprintId);
+        return stories;
+    }
+
     public async Task<StoryEntity> AddStoryAsync(StoryEntity story, CancellationToken cancellationToken)
     {
         context.Stories.Add(story);
@@ -94,6 +104,17 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
         await context.Stories
             .Where(story => story.ProjectId == projectId && story.Id == id && story.Status == expectedStatus)
             .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, status), cancellationToken) > 0;
+
+    public Task<int> CloseStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
+        SetStoriesStatusBySprintIdAsync(projectId, sprintId, StoryStatus.Closed, cancellationToken);
+
+    public Task<int> ReadyStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
+        SetStoriesStatusBySprintIdAsync(projectId, sprintId, StoryStatus.Ready, cancellationToken);
+
+    private Task<int> SetStoriesStatusBySprintIdAsync(int projectId, int sprintId, StoryStatus status, CancellationToken cancellationToken) =>
+        context.Stories
+            .Where(story => story.ProjectId == projectId && story.SprintId == sprintId && story.Status != status)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, status), cancellationToken);
 
     private async Task SaveStoryAsync(int projectId, CancellationToken cancellationToken)
     {

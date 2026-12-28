@@ -5,7 +5,7 @@
 namespace org.company.data.Migrations
 {
     /// <inheritdoc />
-    public partial class SeedBeerSprints : Migration
+    public partial class SeedSprints : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -18,9 +18,8 @@ namespace org.company.data.Migrations
                     SELECT "Id" INTO target_project_id
                     FROM "Projects"
                     WHERE "NormalizedName" = lower('Dot net rest api project');
-
                     IF target_project_id IS NULL THEN
-                        RAISE EXCEPTION 'Cannot seed beer sprints: Dot net rest api project was not found';
+                        RAISE EXCEPTION 'Cannot seed sprints: Dot net rest api project was not found';
                     END IF;
 
                     INSERT INTO "Sprints" ("Name", "StartDate", "EndDate", "State", "ProjectId")
@@ -43,7 +42,9 @@ namespace org.company.data.Migrations
                         ('Duvel', DATE '2027-02-23'),
                         ('Sierra Nevada Pale Ale', DATE '2027-03-09'),
                         ('Leffe Blonde', DATE '2027-03-23')
-                    ) AS sprint(name, start_date);
+                    ) AS sprint(name, start_date)
+                    ORDER BY sprint.start_date
+                    ON CONFLICT ("ProjectId", "NormalizedName") DO NOTHING;
                 END
                 $seed$;
                 """);
@@ -52,7 +53,7 @@ namespace org.company.data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Retain sprints to protect later edits when this migration is rolled back.
+            // Retain sample data to protect subsequent edits.
         }
     }
 }

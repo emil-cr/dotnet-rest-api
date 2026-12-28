@@ -5,16 +5,16 @@
 namespace org.company.data.Migrations
 {
     /// <inheritdoc />
-    public partial class SeedDefaultProjects : Migration
+    public partial class SeedProjects : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("""
-                INSERT INTO "Projects" ("Name", "Description")
+                INSERT INTO "Projects" ("Key", "Name", "Description")
                 VALUES
-                    ('Default project', 'Default project'),
-                    ('Dot net rest api project', 'Dot net rest api project')
+                    ('DFPRJ', 'Default project', 'Default project'),
+                    ('DNAPI', 'Dot net rest api project', 'Dot net rest api project')
                 ON CONFLICT ("NormalizedName") DO NOTHING;
                 """);
         }
@@ -22,7 +22,7 @@ namespace org.company.data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Existing or subsequently edited projects must not be deleted on rollback.
+            // Retain sample data to protect subsequent edits.
         }
     }
 }

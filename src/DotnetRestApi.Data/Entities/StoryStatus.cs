@@ -7,7 +7,8 @@ public enum StoryStatus
     Development,
     Test,
     Completed,
-    Closed
+    Closed,
+    Ready
 }
 
 public static class StoryStatusValues
@@ -16,6 +17,7 @@ public static class StoryStatusValues
     {
         [StoryStatus.New] = "New",
         [StoryStatus.InPreparation] = "In preparation",
+        [StoryStatus.Ready] = "Ready",
         [StoryStatus.Development] = "Development",
         [StoryStatus.Test] = "Test",
         [StoryStatus.Completed] = "Completed",

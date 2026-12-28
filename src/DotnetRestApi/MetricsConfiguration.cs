@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
+using org.company.business.Messaging;
 
 namespace org.company.api;
 
@@ -31,6 +32,7 @@ public static class MetricsConfiguration
                 .AddRuntimeInstrumentation()
                 .AddMeter(ProjectMetrics.MeterName)
                 .AddMeter(WorkItemMetrics.MeterName)
+                .AddMeter(KafkaMetrics.MeterName)
                 .AddView(instrument =>
                 {
                     if (excludedInstruments.Any(pattern => pattern.EndsWith('*')
@@ -43,6 +45,8 @@ public static class MetricsConfiguration
                     return instrument.Name is "projects.api.request.duration"
                         or "sprints.api.request.duration"
                         or "stories.api.request.duration"
+                        or "kafka.producer.publish.duration"
+                        or "kafka.consumer.process.duration"
                         ? DurationView()
                         : null;
                 })
@@ -53,8 +57,10 @@ public static class MetricsConfiguration
     {
         app.Use(async (context, next) =>
         {
-            var endpoint = context.GetEndpoint()?.Metadata.GetMetadata<ProjectEndpointMetadata>();
-            var workItemEndpoint = context.GetEndpoint()?.Metadata.GetMetadata<WorkItemEndpointMetadata>();
+            var metadata = context.GetEndpoint()?.Metadata;
+            var endpoint = metadata?.GetMetadata<ProjectEndpointMetadata>();
+            var sprintEndpoint = metadata?.GetMetadata<SprintEndpointMetadata>();
+            var storyEndpoint = metadata?.GetMetadata<StoryEndpointMetadata>();
             if (endpoint is not null)
             {
                 var started = Stopwatch.GetTimestamp();
@@ -65,7 +71,7 @@ public static class MetricsConfiguration
                     return Task.CompletedTask;
                 });
             }
-            else if (workItemEndpoint is not null)
+            else if (sprintEndpoint is not null)
             {
                 var started = Stopwatch.GetTimestamp();
                 var metrics = context.RequestServices.GetRequiredService<WorkItemMetrics>();
@@ -73,13 +79,23 @@ public static class MetricsConfiguration
                 {
                     var statusCode = context.Response.StatusCode;
                     int? projectId = null;
-                    if (workItemEndpoint.IncludeProjectId && statusCode is >= 200 and < 300)
+                    if (sprintEndpoint.IncludeProjectId && statusCode is >= 200 and < 300)
                     {
                         projectId = context.Items.TryGetValue(ProjectIdItemKey, out var value) && value is int id
                             ? id
                             : throw new InvalidOperationException("The resolved project ID is required for project-sprint metrics.");
                     }
-                    metrics.Record(workItemEndpoint, statusCode, Stopwatch.GetElapsedTime(started).TotalSeconds, projectId);
+                    metrics.Record(sprintEndpoint, statusCode, Stopwatch.GetElapsedTime(started).TotalSeconds, projectId);
+                    return Task.CompletedTask;
+                });
+            }
+            else if (storyEndpoint is not null)
+            {
+                var started = Stopwatch.GetTimestamp();
+                var metrics = context.RequestServices.GetRequiredService<WorkItemMetrics>();
+                context.Response.OnCompleted(() =>
+                {
+                    metrics.Record(storyEndpoint, context.Response.StatusCode, Stopwatch.GetElapsedTime(started).TotalSeconds);
                     return Task.CompletedTask;
                 });
             }
