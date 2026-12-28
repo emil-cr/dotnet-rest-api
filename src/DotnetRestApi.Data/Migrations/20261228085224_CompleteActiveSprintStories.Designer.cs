@@ -12,8 +12,8 @@ using org.company.data;
 namespace org.company.data.Migrations
 {
     [DbContext(typeof(CatalogDbContext))]
-    [Migration("20261223081844_CreateStories")]
-    partial class CreateStories
+    [Migration("20261228085224_CompleteActiveSprintStories")]
+    partial class CompleteActiveSprintStories
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -43,6 +43,11 @@ namespace org.company.data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -55,11 +60,18 @@ namespace org.company.data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Projects_Key");
+
                     b.HasIndex("NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("IX_Projects_NormalizedName");
 
-                    b.ToTable("Projects", (string)null);
+                    b.ToTable("Projects", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Projects_Key", "\"Key\" ~ '^[A-Z]{5}$'");
+                        });
                 });
 
             modelBuilder.Entity("org.company.data.Entities.SprintEntity", b =>
@@ -95,6 +107,11 @@ namespace org.company.data.Migrations
                         .HasColumnType("character varying(6)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Sprints_ProjectId_Active")
+                        .HasFilter("\"State\" = 'Active'");
 
                     b.HasIndex("ProjectId", "NormalizedName")
                         .IsUnique()
@@ -156,9 +173,9 @@ namespace org.company.data.Migrations
 
                     b.ToTable("stories", null, t =>
                         {
-                            t.HasCheckConstraint("stories_nonnegative_points", "story_points >= 0");
+                            t.HasCheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
 
-                            t.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Development', 'Test', 'Completed', 'Closed')");
+                            t.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Ready', 'Development', 'Test', 'Completed', 'Closed')");
                         });
                 });
 

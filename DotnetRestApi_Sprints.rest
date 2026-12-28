@@ -1,6 +1,6 @@
 @baseUrl = http://localhost:8080
 @keycloakUrl = http://localhost:8081
-@project-key = CDVOS
+@project-key = DNAPI
 @accessToken = {{generateToken.response.body.$.access_token}}
 
 # Run this request first. The alice/alice credentials are for local development only.
@@ -19,7 +19,12 @@ GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints
 Authorization: Bearer {{accessToken}}
 
 ### Get sprint by project key and sprint ID
-GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4
+Authorization: Bearer {{accessToken}}
+
+### Get all stories for a sprint
+# Returns an empty list if the sprint has no stories, or 404 if the project or sprint does not exist.
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/stories
 Authorization: Bearer {{accessToken}}
 
 ### Create a sprint
@@ -37,11 +42,20 @@ Content-Type: application/json
 { "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14" }
 
 ### Advance the sprint state
-PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1/state
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/state
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "state": "Active" }
+{ "state": "Closed" }
+
+### Activate the sprint (must be New, with no Active sprint in this project)
+POST {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/activate
+Authorization: Bearer {{accessToken}}
+
+### Close the sprint
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/close
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
 
 ### Delete a sprint
 DELETE {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/1

@@ -1,6 +1,6 @@
 @baseUrl = http://localhost:8080
 @keycloakUrl = http://localhost:8081
-@project-key = CDVOS
+@project-key = DNAPI
 @accessToken = {{generateToken.response.body.$.access_token}}
 
 # Run this request first. The alice/alice credentials are for local development only.

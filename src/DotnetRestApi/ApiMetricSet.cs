@@ -31,7 +31,7 @@ internal sealed class ApiMetricSet
         }
 
         duration.Record(elapsedSeconds, tags);
-        if (statusCode is >= 200 and < 300 && operation is "create" or "update" or "delete")
+        if (statusCode is >= 200 and < 300 && operation is "create" or "update" or "delete" or "activate")
         {
             changes.Add(1, tags);
         }

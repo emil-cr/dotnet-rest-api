@@ -12,8 +12,8 @@ using org.company.data;
 namespace org.company.data.Migrations
 {
     [DbContext(typeof(CatalogDbContext))]
-    [Migration("20261222140920_SeedDefaultProjects")]
-    partial class SeedDefaultProjects
+    [Migration("20261228080149_CreateStories")]
+    partial class CreateStories
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -43,6 +43,11 @@ namespace org.company.data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -55,11 +60,18 @@ namespace org.company.data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Projects_Key");
+
                     b.HasIndex("NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("IX_Projects_NormalizedName");
 
-                    b.ToTable("Projects", (string)null);
+                    b.ToTable("Projects", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Projects_Key", "\"Key\" ~ '^[A-Z]{5}$'");
+                        });
                 });
 
             modelBuilder.Entity("org.company.data.Entities.SprintEntity", b =>
@@ -96,6 +108,11 @@ namespace org.company.data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Sprints_ProjectId_Active")
+                        .HasFilter("\"State\" = 'Active'");
+
                     b.HasIndex("ProjectId", "NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("IX_Sprints_ProjectId_NormalizedName");
@@ -108,6 +125,60 @@ namespace org.company.data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("org.company.data.Entities.StoryEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("ProjectId")
+                        .HasColumnType("integer")
+                        .HasColumnName("project_id");
+
+                    b.Property<int?>("SprintId")
+                        .HasColumnType("integer")
+                        .HasColumnName("sprint_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("New")
+                        .HasColumnName("status");
+
+                    b.Property<int?>("StoryPoints")
+                        .HasColumnType("integer")
+                        .HasColumnName("story_points");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("SprintId", "ProjectId");
+
+                    b.ToTable("stories", null, t =>
+                        {
+                            t.HasCheckConstraint("stories_valid_points", "story_points IN (1, 2, 3, 5, 8, 13, 20)");
+
+                            t.HasCheckConstraint("stories_valid_status", "status IN ('New', 'In preparation', 'Ready', 'Development', 'Test', 'Completed', 'Closed')");
+                        });
+                });
+
             modelBuilder.Entity("org.company.data.Entities.SprintEntity", b =>
                 {
                     b.HasOne("org.company.data.Entities.ProjectEntity", null)
@@ -116,6 +187,23 @@ namespace org.company.data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_Sprints_Projects_ProjectId");
+                });
+
+            modelBuilder.Entity("org.company.data.Entities.StoryEntity", b =>
+                {
+                    b.HasOne("org.company.data.Entities.ProjectEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stories_project");
+
+                    b.HasOne("org.company.data.Entities.SprintEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SprintId", "ProjectId")
+                        .HasPrincipalKey("Id", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stories_sprint");
                 });
 #pragma warning restore 612, 618
         }

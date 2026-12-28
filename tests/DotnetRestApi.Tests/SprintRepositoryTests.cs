@@ -92,6 +92,9 @@ public sealed class SprintRepositoryTests
     private static SprintService CreateService(CatalogDbContext context) =>
         new(new SprintRepository(context, NullLogger<SprintRepository>.Instance),
             new ProjectStore(),
+            new StoryRepository(context, NullLogger<StoryRepository>.Instance),
+            new TestSprintClosedPublisher(),
+            new TestSprintActivatedPublisher(),
             NullLogger<SprintService>.Instance);
 
     private sealed class ProjectStore : IProjectRepository

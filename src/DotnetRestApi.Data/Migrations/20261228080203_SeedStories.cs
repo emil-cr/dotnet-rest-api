@@ -5,20 +5,15 @@
 namespace org.company.data.Migrations
 {
     /// <inheritdoc />
-    public partial class SeedSprintStories : Migration
+    public partial class SeedStories : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("""
-                LOCK TABLE "Sprints" IN SHARE MODE;
-                LOCK TABLE stories IN SHARE ROW EXCLUSIVE MODE;
-
-                DELETE FROM stories WHERE sprint_id IS NOT NULL;
-
                 INSERT INTO stories (name, description, status, project_id, sprint_id, story_points)
                 SELECT
-                    format('%s %s #%s',
+                    format('%s: %s %s #%s', project."Key",
                         (ARRAY['Improve', 'Create', 'Refine', 'Review', 'Extend', 'Simplify', 'Organize', 'Update'])[1 + floor(random() * 8)::integer],
                         (ARRAY['project dashboard', 'sprint planning', 'team workflow', 'story tracking', 'progress reporting', 'project overview', 'work backlog', 'delivery process'])[1 + floor(random() * 8)::integer],
                         item.position),
@@ -35,15 +30,17 @@ namespace org.company.data.Migrations
                     sprint."Id",
                     item.points
                 FROM "Sprints" AS sprint
+                JOIN "Projects" AS project ON project."Id" = sprint."ProjectId"
                 CROSS JOIN (VALUES (1, 20), (2, 13), (3, 8), (4, 5), (5, 3), (6, 1))
-                    AS item(position, points);
+                    AS item(position, points)
+                WHERE NOT EXISTS (SELECT 1 FROM stories AS existing WHERE existing.sprint_id = sprint."Id");
                 """);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Retain stories to protect later edits; replaced stories cannot be restored.
+            // Retain sample data to protect subsequent edits.
         }
     }
 }

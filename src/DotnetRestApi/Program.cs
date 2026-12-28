@@ -125,6 +125,10 @@ public static class Program
         builder.Services.AddBusinessServices(
             builder.Configuration.GetConnectionString("Postgres")
                 ?? throw new InvalidOperationException("ConnectionStrings:Postgres must be configured."));
+        builder.Services.AddSprintClosedPublishing(builder.Configuration);
+        builder.Services.AddSprintActivatedPublishing(builder.Configuration);
+        builder.Services.AddSprintClosedListening();
+        builder.Services.AddSprintActivatedListening();
 
         var app = builder.Build();
 

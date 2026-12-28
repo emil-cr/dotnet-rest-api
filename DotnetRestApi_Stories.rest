@@ -1,6 +1,6 @@
 @baseUrl = http://localhost:8080
 @keycloakUrl = http://localhost:8081
-@project-key = CDVOS
+@project-key = DNAPI
 @accessToken = {{generateToken.response.body.$.access_token}}
 
 # Run this request first. The alice/alice credentials are for local development only.
@@ -26,7 +26,7 @@ Content-Type: application/json
 { "name": "Example story", "description": "Story details", "storyPoints": 3 }
 
 ### Get the created story
-GET {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}
+GET {{baseUrl}}/api/v1/projects/{{project-key}}/stories/19
 Authorization: Bearer {{accessToken}}
 
 ### Update the created story
@@ -37,14 +37,28 @@ Content-Type: application/json
 { "name": "Example story", "description": "Updated details", "storyPoints": 5 }
 
 ### Move the created story to In preparation
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/22/status
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "status": "Test" }
+
+### Move a story from In preparation to Ready
 PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/status
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 
-{ "status": "In preparation" }
+{ "status": "Ready" }
+
+### Move a story from Ready to Development
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/status
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "status": "Development" }
 
 ### Assign the created story to sprint 1 in the same project
-PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/{{createStory.response.body.$.id}}/sprint
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/stories/19/sprint
 Authorization: Bearer {{accessToken}}
 Content-Type: application/json
 

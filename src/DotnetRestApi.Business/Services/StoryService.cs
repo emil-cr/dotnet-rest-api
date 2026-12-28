@@ -10,6 +10,7 @@ namespace org.company.business.Services;
 public sealed class StoryService(
     IStoryRepository repository,
     IProjectRepository projectRepository,
+    ISprintRepository sprintRepository,
     ILogger<StoryService> logger) : IStoryService
 {
     public async Task<IReadOnlyList<Story>> GetAllAsync(string projectKey, CancellationToken cancellationToken)
@@ -26,6 +27,19 @@ public sealed class StoryService(
         var story = await repository.GetStoryByIdAsync(projectId, id, cancellationToken)
             ?? throw new NotFoundException("Story", id);
         return ToModel(story);
+    }
+
+    public async Task<IReadOnlyList<Story>> GetBySprintAsync(string projectKey, int sprintId, CancellationToken cancellationToken)
+    {
+        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
+        if (await sprintRepository.GetSprintByIdAsync(projectId, sprintId, cancellationToken) is null)
+        {
+            throw new NotFoundException("Sprint", sprintId);
+        }
+
+        var stories = await repository.GetStoriesBySprintIdAsync(projectId, sprintId, cancellationToken);
+        logger.LogInformation("Retrieved {StoryCount} stories for sprint {SprintId}", stories.Count, sprintId);
+        return stories.Select(ToModel).ToArray();
     }
 
     public async Task<Story> CreateAsync(
@@ -111,7 +125,8 @@ public sealed class StoryService(
         var allowed = StoryStatusValues.TryParse(status, out var targetStatus) && (story.Status, targetStatus) switch
         {
             (StoryStatus.New, StoryStatus.InPreparation) => true,
-            (StoryStatus.InPreparation, StoryStatus.Development) => true,
+            (StoryStatus.InPreparation, StoryStatus.Ready) => true,
+            (StoryStatus.Ready, StoryStatus.Development) => true,
             (StoryStatus.Development, StoryStatus.Test) => true,
             (StoryStatus.Test, StoryStatus.Completed) => true,
             _ => false

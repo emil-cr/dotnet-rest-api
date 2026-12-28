@@ -13,9 +13,20 @@ public static class StoryEndpoints
         var endpoints = app.MapGroup("/projects/{project-key}/stories").WithTags("Stories");
         const string getByIdRoute = "GetStoryByIdV1";
 
+        app.MapGet("/projects/{project-key}/sprints/{sprintId:int}/stories", async (
+            [FromRoute(Name = "project-key")] string projectKey, int sprintId, IStoryService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok((await service.GetBySprintAsync(projectKey, sprintId, cancellationToken)).Select(ToResponse).ToArray()))
+            .WithMetadata(new StoryEndpointMetadata("v1", "list_by_sprint"))
+            .WithTags("Stories")
+            .WithName("GetSprintStoriesV1")
+            .WithSummary("Get all stories for a sprint.")
+            .WithDescription("Returns stories ordered by ID, or an empty list for a sprint with no stories. The sprint must belong to the project.")
+            .Produces<Story[]>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         endpoints.MapGet("/", async ([FromRoute(Name = "project-key")] string projectKey, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetAllAsync(projectKey, cancellationToken)).Select(ToResponse).ToArray()))
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "list"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "list"))
             .WithName("GetStoriesV1")
             .WithSummary("Get all stories for a project.")
             .Produces<Story[]>(StatusCodes.Status200OK)
@@ -23,7 +34,7 @@ public static class StoryEndpoints
 
         endpoints.MapGet("/{id:int}", async ([FromRoute(Name = "project-key")] string projectKey, int id, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.GetByIdAsync(projectKey, id, cancellationToken))))
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "get"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "get"))
             .WithName(getByIdRoute)
             .WithSummary("Get a story by ID.")
             .Produces<Story>(StatusCodes.Status200OK)
@@ -40,7 +51,7 @@ public static class StoryEndpoints
             return TypedResults.CreatedAtRoute(ToResponse(story), getByIdRoute,
                 new RouteValueDictionary { ["project-key"] = projectKey, ["id"] = story.Id });
         })
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "create"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "create"))
             .WithName("CreateStoryV1")
             .WithSummary("Create a story.")
             .WithDescription("The project key is prefixed to the name. New stories have status New and no sprint.")
@@ -57,7 +68,7 @@ public static class StoryEndpoints
             return TypedResults.Ok(ToResponse(await service.UpdateAsync(projectKey, id, name, request.Description,
                 request.StoryPoints, cancellationToken)));
         })
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "update"))
             .WithName("UpdateStoryV1")
             .WithSummary("Replace a story.")
             .WithDescription("Replaces the name, description, and story points. The project, sprint, and status cannot be changed.")
@@ -67,10 +78,10 @@ public static class StoryEndpoints
         endpoints.MapPatch("/{id:int}/status", async (
             [FromRoute(Name = "project-key")] string projectKey, int id, StoryStatusRequest request, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.UpdateStatusAsync(projectKey, id, request.Status, cancellationToken))))
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "update"))
             .WithName("UpdateStoryStatusV1")
             .WithSummary("Change a story's status.")
-            .WithDescription("Allowed transitions: New to In preparation, In preparation to Development, Development to Test, and Test to Completed.")
+            .WithDescription("Allowed transitions: New to In preparation, In preparation to Ready, Ready to Development, Development to Test, and Test to Completed.")
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -78,7 +89,7 @@ public static class StoryEndpoints
         endpoints.MapPatch("/{id:int}/sprint", async (
             [FromRoute(Name = "project-key")] string projectKey, int id, StorySprintRequest request, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok(ToResponse(await service.UpdateSprintAsync(projectKey, id, request.SprintId, cancellationToken))))
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "update"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "update"))
             .WithName("UpdateStorySprintV1")
             .WithSummary("Assign or unassign a story's sprint.")
             .WithDescription("The sprint must belong to the project and not be closed. Unassign before moving to another sprint.")
@@ -91,7 +102,7 @@ public static class StoryEndpoints
             await service.DeleteAsync(projectKey, id, cancellationToken);
             return TypedResults.NoContent();
         })
-            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Story, "v1", "delete"))
+            .WithMetadata(new StoryEndpointMetadata("v1", "delete"))
             .WithName("DeleteStoryV1")
             .WithSummary("Delete a story.")
             .ProducesProblem(StatusCodes.Status404NotFound);

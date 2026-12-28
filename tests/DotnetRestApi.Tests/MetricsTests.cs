@@ -1,11 +1,21 @@
 using System.Net;
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+using System.Reflection;
+using System.Text.Json;
+using Confluent.Kafka;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using org.company.api;
+using org.company.business.Messaging;
+using org.company.data.Repositories;
 using Xunit;
 
 namespace org.company.tests;
@@ -27,6 +37,7 @@ public sealed class MetricsTests
         if (excludeProjectDuration)
         {
             exclusions["Metrics:ExcludedInstruments:2"] = "projects.api.request.duration";
+            exclusions["Metrics:ExcludedInstruments:3"] = "kafka.consumer.process.duration";
         }
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(exclusions).Build();
         builder.Services.AddApiMetrics(configuration);
@@ -52,6 +63,18 @@ public sealed class MetricsTests
         GC.Collect();
         GC.WaitForPendingFinalizers();
 
+        using var kafkaMetrics = new KafkaMetrics();
+        var producer = CreateClient<IProducer<string, string>>((method, _) =>
+            method.Name == nameof(IProducer<string, string>.ProduceAsync)
+                ? Task.FromResult(new DeliveryResult<string, string>())
+                : throw new NotSupportedException(method.Name));
+        var publisher = new KafkaSprintClosedPublisher(producer, Options.Create(new KafkaOptions()),
+            NullLogger<KafkaSprintClosedPublisher>.Instance, kafkaMetrics);
+        await publisher.PublishAsync(new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), CancellationToken.None);
+        kafkaMetrics.RecordProcessing("sprint-closed", "stories", nameof(SprintClosedEvent), "success", 0.02);
+        kafkaMetrics.RecordConsumerError("sprint-closed", "stories", nameof(SprintClosedEvent), "consume");
+        kafkaMetrics.RecordStoriesUpdated("sprint-closed", "stories", nameof(SprintClosedEvent), 3);
+
         using var response = await client.GetAsync("/metrics");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var metrics = await response.Content.ReadAsStringAsync();
@@ -65,14 +88,268 @@ public sealed class MetricsTests
         Assert.Contains("dotnet_thread_pool_thread_count", metrics);
         Assert.Contains("service_name=\"dotnet-rest-api\"", metrics);
         Assert.Contains("projects_api_requests_total", metrics);
+        var lines = metrics.Split('\n');
+        MetricAssertions.HasValue(lines, "kafka_producer_messages_total", "1",
+            "kafka_topic=\"sprint-closed\"", "event_type=\"SprintClosedEvent\"", "outcome=\"success\"");
+        MetricAssertions.HasValue(lines, "kafka_producer_publish_duration_seconds_count", "1", "outcome=\"success\"");
+        MetricAssertions.HasValue(lines, "kafka_consumer_messages_total", "1",
+            "consumer_group=\"stories\"", "outcome=\"success\"");
+        MetricAssertions.HasValue(lines, "kafka_consumer_errors_total", "1", "phase=\"consume\"");
+        MetricAssertions.HasValue(lines, "kafka_consumer_stories_updated_total", "3", "consumer_group=\"stories\"");
         if (excludeProjectDuration)
         {
             Assert.DoesNotContain("projects_api_request_duration", metrics);
+            Assert.DoesNotContain("kafka_consumer_process_duration", metrics);
         }
         else
         {
             Assert.Contains("projects_api_request_duration", metrics);
+            MetricAssertions.HasValue(lines, "kafka_consumer_process_duration_seconds_bucket", "1", "le=\"0.025\"");
+            MetricAssertions.HasValue(lines, "kafka_consumer_process_duration_seconds_bucket", "0", "le=\"0.01\"");
         }
+    }
+
+    [Theory]
+    [InlineData(false, "success")]
+    [InlineData(true, "success")]
+    [InlineData(false, "error")]
+    [InlineData(true, "error")]
+    [InlineData(false, "cancelled")]
+    [InlineData(true, "cancelled")]
+    public async Task RecordsProducerOutcomesAndDurationsWithoutMessageIdentifiers(bool activated, string outcome)
+    {
+        var topic = "producer-metrics-" + Guid.NewGuid().ToString("N");
+        using var measurements = new KafkaMeasurements(topic);
+        using var metrics = new KafkaMetrics();
+        using var cancellation = new CancellationTokenSource();
+        if (outcome == "cancelled")
+            cancellation.Cancel();
+        var producer = CreateClient<IProducer<string, string>>((method, _) =>
+        {
+            if (method.Name != nameof(IProducer<string, string>.ProduceAsync))
+                throw new NotSupportedException(method.Name);
+            return outcome switch
+            {
+                "success" => Task.FromResult(new DeliveryResult<string, string>()),
+                "error" => Task.FromException<DeliveryResult<string, string>>(new KafkaException(new Error(ErrorCode.Local_MsgTimedOut))),
+                "cancelled" => Task.FromCanceled<DeliveryResult<string, string>>(cancellation.Token),
+                _ => throw new InvalidOperationException("Unknown test outcome.")
+            };
+        });
+        var options = Options.Create(new KafkaOptions { SprintClosedTopic = topic, SprintActivatedTopic = topic });
+        Task Publish() => activated
+            ? new KafkaSprintActivatedPublisher(producer, options, NullLogger<KafkaSprintActivatedPublisher>.Instance, metrics)
+                .PublishAsync(new SprintActivatedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), cancellation.Token)
+            : new KafkaSprintClosedPublisher(producer, options, NullLogger<KafkaSprintClosedPublisher>.Instance, metrics)
+                .PublishAsync(new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), cancellation.Token);
+        if (outcome == "success")
+            await Publish();
+        else if (outcome == "error")
+            await Assert.ThrowsAsync<KafkaException>(Publish);
+        else
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(Publish);
+
+        var count = Assert.Single(measurements.Values, value => value.Name == "kafka.producer.messages");
+        Assert.Equal(1, count.Value);
+        Assert.Equal(outcome, count.Tags["outcome"]);
+        Assert.Equal(activated ? nameof(SprintActivatedEvent) : nameof(SprintClosedEvent), count.Tags["event.type"]);
+        Assert.Equal(new[] { "event.type", "kafka.topic", "outcome" }, count.Tags.Keys.OrderBy(key => key));
+        var duration = Assert.Single(measurements.Values, value => value.Name == "kafka.producer.publish.duration");
+        Assert.True(duration.Value >= 0);
+        Assert.Equal(outcome, duration.Tags["outcome"]);
+    }
+
+    [Theory]
+    [InlineData(false, "success")]
+    [InlineData(true, "success")]
+    [InlineData(false, "invalid")]
+    [InlineData(true, "update-error")]
+    [InlineData(false, "commit-error")]
+    [InlineData(true, "consume-error")]
+    [InlineData(false, "subscribe-error")]
+    [InlineData(false, "cancelled")]
+    [InlineData(true, "close-error")]
+    public async Task RecordsListenerProcessingErrorsAndDatabaseUpdates(bool activated, string scenario)
+    {
+        var topic = "consumer-metrics-" + Guid.NewGuid().ToString("N");
+        using var measurements = new KafkaMeasurements(topic);
+        using var metrics = new KafkaMetrics();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var updateStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commits = 0;
+        var consumes = 0;
+        object message = activated
+            ? new SprintActivatedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow)
+            : new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow);
+        var consumer = CreateClient<IConsumer<string, string>>((method, arguments) =>
+        {
+            switch (method.Name)
+            {
+                case nameof(IConsumer<string, string>.Subscribe):
+                    if (scenario == "subscribe-error")
+                        throw new KafkaException(new Error(ErrorCode.Local_AllBrokersDown));
+                    return null;
+                case nameof(IConsumer<string, string>.Consume):
+                    if (scenario == "consume-error")
+                        throw new KafkaException(new Error(ErrorCode.Local_AllBrokersDown));
+                    if (Interlocked.Increment(ref consumes) == 1)
+                        return new ConsumeResult<string, string>
+                        {
+                            Topic = topic, Partition = 0, Offset = 0,
+                            Message = new Message<string, string>
+                            {
+                                Key = "123", Value = scenario == "invalid" ? "{" : JsonSerializer.Serialize(message, JsonSerializerOptions.Web)
+                            }
+                        };
+                    var token = (CancellationToken)arguments![0]!;
+                    token.WaitHandle.WaitOne();
+                    token.ThrowIfCancellationRequested();
+                    throw new InvalidOperationException("Expected consumer shutdown.");
+                case nameof(IConsumer<string, string>.Commit):
+                    Interlocked.Increment(ref commits);
+                    if (scenario == "commit-error")
+                        throw new KafkaException(new Error(ErrorCode.Local_AllBrokersDown));
+                    return null;
+                case nameof(IConsumer<string, string>.Close):
+                    if (scenario == "close-error")
+                        throw new KafkaException(new Error(ErrorCode.Local_AllBrokersDown));
+                    return null;
+                default:
+                    throw new NotSupportedException(method.Name);
+            }
+        });
+        var repository = CreateClient<IStoryRepository>((method, arguments) =>
+        {
+            if (method.Name is not (nameof(IStoryRepository.CloseStoriesBySprintIdAsync) or nameof(IStoryRepository.ReadyStoriesBySprintIdAsync)))
+                throw new NotSupportedException(method.Name);
+            updateStarted.TrySetResult(true);
+            if (scenario == "update-error")
+                return Task.FromException<int>(new InvalidOperationException("Database update failed."));
+            if (scenario == "cancelled")
+                return WaitForCancellationAsync((CancellationToken)arguments![2]!);
+            return Task.FromResult(3);
+        });
+        await using var services = new ServiceCollection().AddSingleton(repository).BuildServiceProvider();
+        var options = Options.Create(new KafkaOptions
+        {
+            SprintClosedTopic = topic, SprintActivatedTopic = topic,
+            SprintClosedConsumerGroup = "stories", SprintActivatedConsumerGroup = "stories"
+        });
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        using BackgroundService listener = activated
+            ? new KafkaSprintActivatedConsumer(consumer, scopes, options, NullLogger<KafkaSprintActivatedConsumer>.Instance, metrics)
+            : new KafkaSprintClosedConsumer(consumer, scopes, options, NullLogger<KafkaSprintClosedConsumer>.Instance, metrics);
+        await listener.StartAsync(CancellationToken.None);
+        if (scenario == "cancelled")
+        {
+            await updateStarted.Task.WaitAsync(timeout.Token);
+            await listener.StopAsync(timeout.Token);
+        }
+        else if (scenario is "success" or "close-error")
+        {
+            await measurements.ProcessingRecorded.Task.WaitAsync(timeout.Token);
+            await listener.StopAsync(timeout.Token);
+            if (scenario == "close-error")
+                await Assert.ThrowsAsync<KafkaException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+        }
+        else if (scenario == "invalid")
+            await Assert.ThrowsAnyAsync<JsonException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+        else if (scenario == "update-error")
+            await Assert.ThrowsAsync<InvalidOperationException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+        else
+            await Assert.ThrowsAsync<KafkaException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
+
+        if (scenario is "consume-error" or "subscribe-error")
+        {
+            Assert.DoesNotContain(measurements.Values, value => value.Name == "kafka.consumer.messages");
+            Assert.DoesNotContain(measurements.Values, value => value.Name == "kafka.consumer.process.duration");
+        }
+        else
+        {
+            var outcome = scenario is "success" or "close-error" ? "success" : scenario == "cancelled" ? "cancelled" : "error";
+            var count = Assert.Single(measurements.Values, value => value.Name == "kafka.consumer.messages");
+            Assert.Equal(1, count.Value);
+            Assert.Equal(outcome, count.Tags["outcome"]);
+            Assert.Equal("stories", count.Tags["consumer.group"]);
+            Assert.Equal(activated ? nameof(SprintActivatedEvent) : nameof(SprintClosedEvent), count.Tags["event.type"]);
+            Assert.Equal(new[] { "consumer.group", "event.type", "kafka.topic", "outcome" }, count.Tags.Keys.OrderBy(key => key));
+            var duration = Assert.Single(measurements.Values, value => value.Name == "kafka.consumer.process.duration");
+            Assert.True(duration.Value >= 0);
+            Assert.Equal(outcome, duration.Tags["outcome"]);
+        }
+        if (scenario is "success" or "cancelled")
+            Assert.DoesNotContain(measurements.Values, value => value.Name == "kafka.consumer.errors");
+        else
+        {
+            var error = Assert.Single(measurements.Values, value => value.Name == "kafka.consumer.errors");
+            Assert.Equal(1, error.Value);
+            Assert.Equal(scenario switch
+            {
+                "subscribe-error" => "subscribe", "consume-error" => "consume", "commit-error" => "commit", "close-error" => "close", _ => "process"
+            }, error.Tags["phase"]);
+        }
+        if (scenario is "success" or "commit-error" or "close-error")
+            Assert.Equal(3, Assert.Single(measurements.Values, value => value.Name == "kafka.consumer.stories.updated").Value);
+        else
+            Assert.DoesNotContain(measurements.Values, value => value.Name == "kafka.consumer.stories.updated");
+        Assert.Equal(scenario is "success" or "commit-error" or "close-error" ? 1 : 0, commits);
+    }
+
+    private static async Task<int> WaitForCancellationAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        throw new InvalidOperationException("Expected cancellation.");
+    }
+
+    private static T CreateClient<T>(Func<MethodInfo, object?[]?, object?> handler) where T : class
+    {
+        var client = DispatchProxy.Create<T, KafkaClientProxy>();
+        if (client is not KafkaClientProxy proxy)
+            throw new InvalidOperationException("The test client proxy was not created.");
+        proxy.Handler = handler;
+        return client;
+    }
+
+    public class KafkaClientProxy : DispatchProxy
+    {
+        public Func<MethodInfo, object?[]?, object?>? Handler { get; set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? arguments) =>
+            (Handler ?? throw new InvalidOperationException("The test client has no handler."))(
+                targetMethod ?? throw new InvalidOperationException("The test client has no method."), arguments);
+    }
+
+    private sealed record Measurement(string Name, double Value, Dictionary<string, object?> Tags);
+
+    private sealed class KafkaMeasurements : IDisposable
+    {
+        private readonly MeterListener listener = new();
+        public ConcurrentQueue<Measurement> Values { get; } = new();
+        public TaskCompletionSource<bool> ProcessingRecorded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public KafkaMeasurements(string topic)
+        {
+            listener.InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == KafkaMetrics.MeterName)
+                    meterListener.EnableMeasurementEvents(instrument);
+            };
+            listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => Record(instrument, value, tags, topic));
+            listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => Record(instrument, value, tags, topic));
+            listener.Start();
+        }
+
+        private void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags, string topic)
+        {
+            var labels = tags.ToArray().ToDictionary(pair => pair.Key, pair => pair.Value);
+            if (!Equals(labels.GetValueOrDefault("kafka.topic"), topic))
+                return;
+            Values.Enqueue(new Measurement(instrument.Name, value, labels));
+            if (instrument.Name == "kafka.consumer.messages")
+                ProcessingRecorded.TrySetResult(true);
+        }
+
+        public void Dispose() => listener.Dispose();
     }
 
     [Theory]

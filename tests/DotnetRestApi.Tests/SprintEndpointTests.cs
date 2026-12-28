@@ -11,6 +11,7 @@ using org.company.api.Endpoints.v1.Models;
 using org.company.api.Endpoints.v2;
 using org.company.api.Middleware;
 using org.company.business.Services;
+using org.company.business.Messaging;
 using org.company.data.Entities;
 using org.company.data.Exceptions;
 using org.company.data.Repositories;
@@ -187,7 +188,11 @@ public sealed class SprintEndpointTests
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
         using var updated = await client.PutAsJsonAsync("/api/v1/projects/ALPHA/sprints/1", new
         {
-            name = "Updated", startDate = "2026-12-01", endDate = "2026-12-14", state = "Closed", projectId = 2
+            name = "Updated",
+            startDate = "2026-12-01",
+            endDate = "2026-12-14",
+            state = "Closed",
+            projectId = 2
         });
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         Assert.Equal(new Sprint(1, "Updated", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Active", 1),
@@ -219,6 +224,113 @@ public sealed class SprintEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/v1/projects/BRAVO/sprints/1/close", null)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("POST", "activate")]
+    [InlineData("PATCH", "activate")]
+    [InlineData("PATCH", "state")]
+    public async Task ActivationPublishesBeforeSavingAndReturnsActiveSprint(string method, string operation)
+    {
+        await using var app = CreateApplication(includeMetrics: true);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        var publisher = Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>());
+        publisher.BeforePublish = async message =>
+        {
+            Assert.Equal((1, 1), (message.ProjectId, message.SprintId));
+            Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        };
+        var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
+        store.BeforeStateUpdate = state =>
+        {
+            Assert.Equal(SprintState.Active, state);
+            Assert.Single(publisher.Messages);
+        };
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"/api/v1/projects/ALPHA/sprints/1/{operation}");
+        if (operation == "state")
+            request.Content = JsonContent.Create(new { state = "Active" });
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new Sprint(1, "Sprint", new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 14), "Active", 1),
+            await response.Content.ReadFromJsonAsync<Sprint>());
+        Assert.Single(publisher.Messages);
+        if (operation == "activate")
+        {
+            var lines = (await client.GetStringAsync("/metrics")).Split('\n');
+            MetricAssertions.HasValue(lines, "sprints_api_changes_total", "1", "sprint_operation=\"activate\"");
+        }
+    }
+
+    [Theory]
+    [InlineData("POST", "activate")]
+    [InlineData("PATCH", "activate")]
+    [InlineData("PATCH", "state")]
+    public async Task ActivationRejectsAnotherActiveSprintInSameProject(string method, string operation)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        foreach (var (key, name) in new[] { ("ALPHA", "First"), ("ALPHA", "Second"), ("BRAVO", "Other project") })
+            Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync($"/api/v1/projects/{key}/sprints", Payload(name))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/activate", null)).StatusCode);
+        using var request = new HttpRequestMessage(new HttpMethod(method), $"/api/v1/projects/ALPHA/sprints/2/{operation}");
+        if (operation == "state")
+            request.Content = JsonContent.Create(new { state = "Active" });
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("already has an Active sprint", await response.Content.ReadAsStringAsync());
+        Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/2"))!.State);
+        var publisher = app.Services.GetRequiredService<ISprintActivatedPublisher>();
+        Assert.Single(Assert.IsType<TestSprintActivatedPublisher>(publisher).Messages);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/projects/BRAVO/sprints/3/activate", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/2/activate", null)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("PATCH")]
+    public async Task ActivationRequiresAuthenticationMatchingProjectAndNewState(string method)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var path = "/api/v1/projects/ALPHA/sprints/1/activate";
+        using var unauthenticated = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path));
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        foreach (var missingPath in new[] { "/api/v1/projects/BRAVO/sprints/1/activate", "/api/v1/projects/NOPEE/sprints/1/activate", "/api/v1/projects/ALPHA/sprints/99/activate" })
+        {
+            using var missing = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), missingPath));
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsync(path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path, null)).StatusCode);
+        Assert.Single(Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>()).Messages);
+    }
+
+    [Fact]
+    public async Task FailedActivationPublishLeavesSprintNew()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        var publisher = Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>());
+        publisher.Fail = true;
+        var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
+        store.BeforeStateUpdate = _ => Assert.Fail("State must not be saved after a publishing failure.");
+        Assert.Equal(HttpStatusCode.InternalServerError, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/activate", null)).StatusCode);
+        Assert.Equal("New", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        Assert.Empty(publisher.Messages);
+    }
+
     [Fact]
     public async Task StateChangeDetectsConcurrentTransition()
     {
@@ -232,8 +344,98 @@ public sealed class SprintEndpointTests
 
         using var response = await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("changed concurrently", await response.Content.ReadAsStringAsync());
+        Assert.Contains("Only a New sprint", await response.Content.ReadAsStringAsync());
         Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        Assert.Empty(Assert.IsType<TestSprintActivatedPublisher>(app.Services.GetRequiredService<ISprintActivatedPublisher>()).Messages);
+    }
+
+    [Theory]
+    [InlineData(StoryStatus.New)]
+    [InlineData(StoryStatus.InPreparation)]
+    [InlineData(StoryStatus.Ready)]
+    [InlineData(StoryStatus.Development)]
+    [InlineData(StoryStatus.Test)]
+    [InlineData(StoryStatus.Closed)]
+    public async Task CloseRejectsAnyStoryThatIsNotCompleted(StoryStatus status)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" })).StatusCode);
+        var stories = Assert.IsType<SprintStoryStore>(app.Services.GetRequiredService<IStoryRepository>());
+        stories.Stories.AddRange([
+            new StoryEntity { Id = 1, Name = "Completed", Description = "", ProjectId = 1, SprintId = 1, Status = StoryStatus.Completed },
+            new StoryEntity { Id = 2, Name = "Incomplete", Description = "", ProjectId = 1, SprintId = 1, Status = status }
+        ]);
+
+        using var response = await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("All stories in the sprint must be Completed", await response.Content.ReadAsStringAsync());
+        Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        Assert.Empty(Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>()).Messages);
+    }
+
+    [Theory]
+    [InlineData("POST", "/close")]
+    [InlineData("PATCH", "/close")]
+    [InlineData("PATCH", "/state")]
+    public async Task ClosePublishesBeforeSavingAndChecksOnlyAssignedStories(string method, string suffix)
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" })).StatusCode);
+        var stories = Assert.IsType<SprintStoryStore>(app.Services.GetRequiredService<IStoryRepository>());
+        stories.Stories.AddRange([
+            new StoryEntity { Id = 1, Name = "Completed", Description = "", ProjectId = 1, SprintId = 1, Status = StoryStatus.Completed },
+            new StoryEntity { Id = 2, Name = "Other sprint", Description = "", ProjectId = 1, SprintId = 2, Status = StoryStatus.New },
+            new StoryEntity { Id = 3, Name = "Unassigned", Description = "", ProjectId = 1, Status = StoryStatus.New },
+            new StoryEntity { Id = 4, Name = "Other project", Description = "", ProjectId = 2, SprintId = 1, Status = StoryStatus.New }
+        ]);
+        var publisher = Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>());
+        var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
+        publisher.BeforePublish = async message =>
+        {
+            Assert.Equal(SprintState.Active, (await store.GetSprintByIdAsync(1, 1, CancellationToken.None))!.State);
+            Assert.Equal(1, message.SprintId);
+            Assert.Equal(1, message.ProjectId);
+            Assert.NotEqual(Guid.Empty, message.EventId);
+        };
+        store.BeforeStateUpdate = _ => Assert.Single(publisher.Messages);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "/api/v1/projects/ALPHA/sprints/1" + suffix);
+        if (suffix == "/state")
+        {
+            request.Content = JsonContent.Create(new { state = "Closed" });
+        }
+
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Closed", (await response.Content.ReadFromJsonAsync<Sprint>())!.State);
+        Assert.Single(publisher.Messages);
+    }
+
+    [Fact]
+    public async Task FailedPublishLeavesSprintActive()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" })).StatusCode);
+        var publisher = Assert.IsType<TestSprintClosedPublisher>(app.Services.GetRequiredService<ISprintClosedPublisher>());
+        publisher.Fail = true;
+        var store = Assert.IsType<SprintStore>(app.Services.GetRequiredService<ISprintRepository>());
+        store.BeforeStateUpdate = _ => Assert.Fail("State must not be saved after a publishing failure.");
+
+        using var response = await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("Active", (await client.GetFromJsonAsync<Sprint>("/api/v1/projects/ALPHA/sprints/1"))!.State);
+        Assert.Empty(publisher.Messages);
     }
 
     [Fact]
@@ -316,6 +518,9 @@ public sealed class SprintEndpointTests
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         builder.Services.AddSingleton<ISprintRepository>(new SprintStore(sprintHasStories));
         builder.Services.AddSingleton<IProjectRepository, ProjectWithSprintsStore>();
+        builder.Services.AddSingleton<IStoryRepository, SprintStoryStore>();
+        builder.Services.AddSingleton<ISprintClosedPublisher, TestSprintClosedPublisher>();
+        builder.Services.AddSingleton<ISprintActivatedPublisher, TestSprintActivatedPublisher>();
         builder.Services.AddScoped<ISprintService, SprintService>();
         builder.Services.AddScoped<IProjectService, ProjectService>();
         var app = builder.Build();
@@ -343,6 +548,7 @@ public sealed class SprintEndpointTests
         private readonly Dictionary<int, SprintEntity> sprints = [];
         private int nextId = 1;
         public bool SimulateConcurrentTransition { get; set; }
+        public Action<SprintState>? BeforeStateUpdate { get; set; }
 
         public Task<IReadOnlyList<SprintEntity>> GetSprintsByProjectIdAsync(int projectId, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<SprintEntity>>(sprints.Values.Where(sprint => sprint.ProjectId == projectId).ToArray());
@@ -351,8 +557,12 @@ public sealed class SprintEndpointTests
             Task.FromResult(sprints.TryGetValue(id, out var sprint) && sprint.ProjectId == projectId
                 ? new SprintEntity
                 {
-                    Id = sprint.Id, ProjectId = sprint.ProjectId, Name = sprint.Name,
-                    StartDate = sprint.StartDate, EndDate = sprint.EndDate, State = sprint.State
+                    Id = sprint.Id,
+                    ProjectId = sprint.ProjectId,
+                    Name = sprint.Name,
+                    StartDate = sprint.StartDate,
+                    EndDate = sprint.EndDate,
+                    State = sprint.State
                 }
                 : null);
 
@@ -392,8 +602,28 @@ public sealed class SprintEndpointTests
                 sprint.State = state;
                 return Task.FromResult(false);
             }
+            BeforeStateUpdate?.Invoke(state);
             sprint.State = state;
             return Task.FromResult(true);
+        }
+
+        public async Task<(SprintEntity? Sprint, SprintActivationError Error)> ActivateSprintAsync(
+            int projectId, int id, Func<SprintEntity, CancellationToken, Task> beforeSave, CancellationToken cancellationToken)
+        {
+            if (SimulateConcurrentTransition && sprints.TryGetValue(id, out var existing) && existing.ProjectId == projectId)
+                existing.State = SprintState.Active;
+            var sprint = await GetSprintByIdAsync(projectId, id, cancellationToken);
+            if (sprint is null)
+                return (null, SprintActivationError.SprintNotFound);
+            if (sprint.State != SprintState.New)
+                return (null, SprintActivationError.SprintNotNew);
+            if (sprints.Values.Any(item => item.ProjectId == projectId && item.State == SprintState.Active))
+                return (null, SprintActivationError.ActiveSprintExists);
+            await beforeSave(sprint, cancellationToken);
+            BeforeStateUpdate?.Invoke(SprintState.Active);
+            sprints[id].State = SprintState.Active;
+            sprint.State = SprintState.Active;
+            return (sprint, SprintActivationError.None);
         }
 
         public Task<bool> DeleteSprintAsync(int projectId, int id, CancellationToken cancellationToken)

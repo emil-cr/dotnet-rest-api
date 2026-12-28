@@ -11,6 +11,7 @@ using org.company.api.Endpoints.v1;
 using org.company.api.Endpoints.v2;
 using org.company.api.Middleware;
 using org.company.business;
+using org.company.business.Messaging;
 using org.company.business.Services;
 using org.company.data.Entities;
 using org.company.data.Exceptions;
@@ -27,6 +28,7 @@ public sealed class ProjectEndpointTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddBusinessServices("Host=localhost;Database=unused;Username=unused");
+        services.AddSingleton<ISprintClosedPublisher, TestSprintClosedPublisher>();
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateOnBuild = true,
