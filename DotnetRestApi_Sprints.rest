@@ -41,15 +41,8 @@ Content-Type: application/json
 
 { "name": "Sprint 1", "startDate": "2026-12-01", "endDate": "2026-12-14" }
 
-### Advance the sprint state
-PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/state
-Authorization: Bearer {{accessToken}}
-Content-Type: application/json
-
-{ "state": "Closed" }
-
 ### Activate the sprint (must be New, with no Active sprint in this project)
-POST {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/activate
+PATCH {{baseUrl}}/api/v1/projects/{{project-key}}/sprints/4/activate
 Authorization: Bearer {{accessToken}}
 
 ### Close the sprint
