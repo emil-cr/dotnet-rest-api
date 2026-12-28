@@ -14,6 +14,49 @@ namespace org.company.tests;
 
 public sealed class SprintRepositoryTests
 {
+    [Fact]
+    public async Task PersistsAndReturnsTheSuppliedSprintEntity()
+    {
+        var sprint = new SprintEntity
+        {
+            Name = "Sprint",
+            StartDate = new DateOnly(2026, 12, 1),
+            EndDate = new DateOnly(2026, 12, 14),
+            State = SprintState.New,
+            ProjectId = 1
+        };
+        await using var context = CreateContext(new SavingSprintInterceptor(sprint));
+        var repository = new SprintRepository(context, NullLogger<SprintRepository>.Instance);
+
+        var saved = await repository.AddSprintAsync(sprint, CancellationToken.None);
+
+        Assert.Same(sprint, saved);
+        Assert.Equal(42, saved.Id);
+    }
+
+    [Theory]
+    [InlineData(false, SprintState.New)]
+    [InlineData(true, SprintState.Active)]
+    [InlineData(true, SprintState.Closed)]
+    public async Task UpdatesAndReturnsTheSuppliedSprintEntityWithoutReloading(bool updateState, SprintState state)
+    {
+        var sprint = new SprintEntity
+        {
+            Id = 42,
+            Name = "Updated sprint",
+            StartDate = new DateOnly(2026, 12, 1),
+            EndDate = new DateOnly(2026, 12, 14),
+            State = state,
+            ProjectId = 1
+        };
+        await using var context = CreateContext(new SavingSprintInterceptor(sprint, updateState));
+        var repository = new SprintRepository(context, NullLogger<SprintRepository>.Instance);
+
+        var saved = await repository.UpdateSprintAsync(sprint, CancellationToken.None, updateState);
+
+        Assert.Same(sprint, saved);
+    }
+
     [Theory]
     [InlineData(SprintState.New, "New")]
     [InlineData(SprintState.Active, "Active")]
@@ -84,14 +127,17 @@ public sealed class SprintRepositoryTests
             new PostgresException("internal database detail", "ERROR", "ERROR", sqlState, constraintName: constraint));
 
     private static CatalogDbContext CreateContext(DbUpdateException exception) =>
+        CreateContext(new FailingSaveChangesInterceptor(exception));
+
+    private static CatalogDbContext CreateContext(SaveChangesInterceptor interceptor) =>
         new(new DbContextOptionsBuilder<CatalogDbContext>()
             .UseNpgsql("Host=localhost;Database=unused;Username=unused")
-            .AddInterceptors(new FailingSaveChangesInterceptor(exception))
+            .AddInterceptors(interceptor)
             .Options);
 
     private static SprintService CreateService(CatalogDbContext context) =>
         new(new SprintRepository(context, NullLogger<SprintRepository>.Instance),
-            new ProjectStore(),
+            new ProjectService(new ProjectStore(), NullLogger<ProjectService>.Instance),
             new StoryRepository(context, NullLogger<StoryRepository>.Instance),
             new TestSprintClosedPublisher(),
             new TestSprintActivatedPublisher(),
@@ -112,6 +158,20 @@ public sealed class SprintRepositoryTests
         public Task<bool> ProjectHasSprintsAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> ProjectHasStoriesAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class SavingSprintInterceptor(SprintEntity expected, bool? expectedStateUpdate = null) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var sprint = eventData.Context!.ChangeTracker.Entries<SprintEntity>().Single().Entity;
+            Assert.Same(expected, sprint);
+            if (expectedStateUpdate is bool updateState)
+                Assert.Equal(updateState, eventData.Context.Entry(sprint).Property(item => item.State).IsModified);
+            sprint.Id = 42;
+            return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(1));
+        }
     }
 
     private sealed class FailingSaveChangesInterceptor(DbUpdateException exception) : SaveChangesInterceptor

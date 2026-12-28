@@ -24,6 +24,16 @@ podman build -t dotnet-rest-api-api .
 podman compose -p dotnet-rest-api up -d --no-build
 ```
 
+The Dockerfile uses .NET 10 SDK and ASP.NET Core runtime images, matching the
+application's `net10.0` target. After changing the Dockerfile, rebuild and recreate
+the API with `podman compose -p dotnet-rest-api up -d --build api`,
+using the same `POSTGRES_PASSWORD`. Compose starts required dependencies as needed.
+
+Compose runs a one-shot `kafka-init` service after Kafka is healthy. It creates
+`sprint-closed` and `sprint-activated` if absent; the API waits for successful
+completion before starting. Existing topics and messages are preserved.
+Do not use `--no-deps` for a fresh startup, because it bypasses topic initialization.
+
 The API is available at http://localhost:8080/swagger, Prometheus at
 http://localhost:9090, Keycloak at http://localhost:8081/admin/, and pgweb at
 http://localhost:8082/. Pgweb connects to the Compose database automatically
@@ -276,7 +286,8 @@ expose it publicly. Stop any separately running API on port 5000 before launchin
 | GET | `/api/v1/projects/{project-key}/sprints/1` | Sprint 1 in the project, or HTTP 404 if the project or sprint does not exist |
 | POST | `/api/v1/projects/{project-key}/sprints` | Creates a sprint; HTTP 201 with `Location`, 400 if invalid, 404 if the project does not exist, or 409 for a duplicate name |
 | PUT | `/api/v1/projects/{project-key}/sprints/1` | Replaces the sprint's name and dates; HTTP 200, 400 if invalid, 404 if not found, or 409 for a duplicate name |
-| PATCH | `/api/v1/projects/{project-key}/sprints/1/state` | Changes the sprint state; HTTP 200, 400 if invalid, 404 if not found, or 409 for an invalid or concurrent transition |
+| PATCH | `/api/v1/projects/{project-key}/sprints/1/activate` | Activates a New sprint; HTTP 200, 404 if not found, or 409 if activation is not allowed |
+| PATCH | `/api/v1/projects/{project-key}/sprints/1/close` | Closes an Active sprint with all assigned stories Completed; HTTP 200, 404 if not found, or 409 if closing is not allowed |
 | DELETE | `/api/v1/projects/{project-key}/sprints/1` | Deletes sprint 1; HTTP 204, 404 if not found, or 409 if it has stories |
 | GET | `/api/v1/projects/{project-key}/stories` | The project's stories, ordered by ID, or HTTP 404 if the project does not exist |
 | GET | `/api/v1/projects/{project-key}/stories/1` | Story 1 in the project, or HTTP 404 if the project or story does not exist |
@@ -310,13 +321,13 @@ Sprints are available only in v1 and require authentication. POST and PUT accept
 precede the start date. Names are required, limited to 200 characters, and unique
 case-insensitively within each project. The project is selected by its key in
 the URL and cannot be changed. New sprints start in `New`; PUT preserves their
-state. PATCH `/api/v1/projects/{project-key}/sprints/{id}/state` accepts
-`{"state":"Active"}`. Allowed transitions are `New` -> `Active` -> `Closed`;
-all other transitions return HTTP 409. A sprint in another project returns 404.
-POST or PATCH `/api/v1/projects/{project-key}/sprints/{id}/close` closes an
+state. Use the dedicated activation and close endpoints to change state.
+Allowed transitions are `New` -> `Active` -> `Closed`; all other transitions
+return HTTP 409. A sprint in another project returns 404.
+PATCH `/api/v1/projects/{project-key}/sprints/{id}/close` closes an
 Active sprint. The sprint must belong to the project and is returned in Closed
 state. Closing a New or already Closed sprint returns HTTP 409.
-Closing through either endpoint or the state PATCH requires an Active sprint
+Closing requires an Active sprint
 and all stories assigned to that sprint to be `Completed`. Otherwise the API
 returns HTTP 409 without publishing or changing the sprint. A sprint with no
 stories can be closed. The business service publishes `SprintClosedEvent` to
@@ -324,12 +335,15 @@ Kafka and waits for broker acknowledgement before saving the Closed state.
 Publishing failures return an error and leave the sprint Active. Events are
 not stored in the database; there is no outbox or background retry worker.
 
-POST or PATCH `/api/v1/projects/{project-key}/sprints/{id}/activate` activates a
-New sprint. Only one sprint per project may be Active; otherwise the API returns
+PATCH `/api/v1/projects/{project-key}/sprints/{id}/activate` activates a
+New sprint. If an Active sprint is found during validation, the API returns
 HTTP 409 without publishing. A missing or wrong-project sprint returns HTTP 404,
-and authentication is required. The existing state PATCH with `"Active"` follows
-these same rules. Activations in the same project are serialized before event
-publication, and a partial unique database index enforces the Active-sprint limit.
+and authentication is required. A partial unique database index enforces the
+Active-sprint limit. Activation requests are not serialized:
+concurrent requests may both publish before one fails to save with HTTP 500.
+`SprintService.ActivateAsync` owns validation, publication, and state changes.
+The repository provides sprint lookups and queries. There is no explicit
+transaction holding a sprint-row lock across validation, publication, and saving.
 
 Activation publishes `SprintActivatedEvent` before saving Active state. Kafka
 failure leaves the sprint New. The event uses the sprint ID as its key and
@@ -366,13 +380,22 @@ intervention rather than being silently skipped.
 Configure `Kafka:BootstrapServers` and `Kafka:SprintClosedTopic` in the API
 configuration (or `Kafka__BootstrapServers` / `Kafka__SprintClosedTopic` environment
 variables). Defaults are `localhost:9092` and `sprint-closed`; Compose uses
-`kafka:19092` in the API container and waits for Kafka to be healthy before
-starting the API. Inside the API container, `localhost` refers to the API itself,
+`kafka:19092` in the API container and waits for Kafka health and successful
+topic provisioning by `kafka-init` before starting the API.
+Inside the API container, `localhost` refers to the API itself,
 not the Kafka container. After changing these environment variables, recreate
 the API with `podman compose -p dotnet-rest-api up -d --no-deps api`.
 For the AppHost or a manually started API, start Kafka separately
-and configure its reachable address. The local broker creates the topic
-automatically; provision it explicitly if automatic topic creation is disabled.
+and configure its reachable address. Ensure both sprint event topics exist before
+starting the API; unavailable topics can cause its listeners to stop the host.
+Compose provisions the topics automatically. To rerun provisioning for an existing
+deployment, with `POSTGRES_PASSWORD` set, run:
+
+```powershell
+podman compose -p dotnet-rest-api up -d kafka-init
+podman compose -p dotnet-rest-api up -d api
+```
+
 Messages are keyed by sprint ID and contain camel-case JSON:
 
 ```json
@@ -441,7 +464,9 @@ Sample story names include the project-key prefix when the story seed migration
 creates them.
 
 A project with sprints or stories cannot be deleted. A sprint with stories
-cannot be deleted. These operations return HTTP 409.
+cannot be deleted. Service pre-checks return HTTP 409 for known dependencies.
+Foreign-key violations caused by dependencies added after the checks propagate
+as database errors and return HTTP 500.
 
 ### Get sprints for a project
 
@@ -525,6 +550,16 @@ resource-specific repositories to access PostgreSQL and map data into business m
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
 For project creation, the business service constructs a `ProjectEntity` and passes
 it to `AddProjectAsync`; the repository persists and returns that entity.
+For sprint creation, the business service constructs a `SprintEntity` with the
+resolved project ID and `New` state, and passes it to `AddSprintAsync` to persist.
+`SprintService` resolves projects through `IProjectService`, which handles
+project lookup and missing-project errors.
+For sprint updates, the business service retrieves the project-scoped sprint and
+changes its name and dates before passing it to `UpdateSprintAsync`. Like project
+updates, the repository tracks, saves, and returns the supplied entity. Sprint
+state is excluded from metadata updates so activation and closure cannot be overwritten;
+activation and closure explicitly opt in to saving state with `updateState: true`.
+The returned entity is not reloaded after saving.
 For project updates, the business service looks up the project by key, reports
 missing projects, and changes its name and description. `UpdateProjectAsync`
 only persists and returns the supplied `ProjectEntity`.
@@ -536,6 +571,9 @@ Before deleting, the service verifies that the project exists and has no sprints
 or stories. Foreign-key constraints still prevent deletion if dependencies are
 added after these checks, but those database errors propagate and return HTTP 500
 rather than being translated into conflicts.
+Sprint deletion follows the same pattern: the service checks that the sprint
+exists in the project and has no stories; the repository performs a direct delete
+and returns whether a row was removed, without translating foreign-key errors.
 `tests/DotnetRestApi.Tests` covers the project, sprint, and story endpoints and services.
 
 Run the tests with `dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj`.

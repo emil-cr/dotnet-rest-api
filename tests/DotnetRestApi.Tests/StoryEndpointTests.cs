@@ -586,13 +586,12 @@ public sealed class StoryEndpointTests
                 : null);
 
         public Task<IReadOnlyList<SprintEntity>> GetSprintsByProjectIdAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<SprintEntity> AddSprintAsync(string name, DateOnly startDate, DateOnly endDate, SprintState state, int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<SprintEntity?> UpdateSprintAsync(int projectId, int id, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<bool> UpdateSprintStateAsync(int projectId, int id, SprintState expectedState, SprintState state, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<SprintEntity> AddSprintAsync(SprintEntity sprint, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<SprintEntity> UpdateSprintAsync(SprintEntity sprint, CancellationToken cancellationToken, bool updateState = false) => throw new NotSupportedException();
         public Task<bool> DeleteSprintAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<(SprintEntity? Sprint, SprintActivationError Error)> ActivateSprintAsync(
-            int projectId, int id, Func<SprintEntity, CancellationToken, Task> beforeSave, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+        public Task<bool> SprintHasStoriesAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<SprintEntity?> GetSprintForUpdateAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> HasActiveSprintAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<StoryEntity> AddStoryAsync(StoryEntity story, CancellationToken cancellationToken)
         {

@@ -10,7 +10,7 @@ namespace org.company.business.Services;
 
 public sealed class SprintService(
     ISprintRepository repository,
-    IProjectRepository projectRepository,
+    IProjectService projectService,
     IStoryRepository storyRepository,
     ISprintClosedPublisher publisher,
     ISprintActivatedPublisher activatedPublisher,
@@ -18,8 +18,7 @@ public sealed class SprintService(
 {
     public async Task<(int ProjectId, IReadOnlyList<Sprint> Sprints)> GetByProjectKeyAsync(string projectKey, CancellationToken cancellationToken)
     {
-        var project = await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
-            ?? throw new NotFoundException("Project", projectKey);
+        var project = await projectService.GetByKeyAsync(projectKey, cancellationToken);
 
         var sprints = await repository.GetSprintsByProjectIdAsync(project.Id, cancellationToken);
         logger.LogInformation("Retrieved {SprintCount} sprints for project {ProjectId}", sprints.Count, project.Id);
@@ -41,7 +40,15 @@ public sealed class SprintService(
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var sprint = await repository.AddSprintAsync(name, startDate, endDate, SprintState.New, projectId, cancellationToken);
+            var entity = new SprintEntity
+            {
+                Name = name,
+                StartDate = startDate,
+                EndDate = endDate,
+                State = SprintState.New,
+                ProjectId = projectId
+            };
+            var sprint = await repository.AddSprintAsync(entity, cancellationToken);
             logger.LogInformation("Created sprint {SprintId}", sprint.Id);
             return ToModel(sprint);
         }
@@ -61,8 +68,12 @@ public sealed class SprintService(
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var sprint = await repository.UpdateSprintAsync(projectId, id, name, startDate, endDate, cancellationToken)
+            var sprint = await repository.GetSprintByIdAsync(projectId, id, cancellationToken)
                 ?? throw new NotFoundException("Sprint", id);
+            sprint.Name = name;
+            sprint.StartDate = startDate;
+            sprint.EndDate = endDate;
+            sprint = await repository.UpdateSprintAsync(sprint, cancellationToken);
             logger.LogInformation("Updated sprint {SprintId}", id);
             return ToModel(sprint);
         }
@@ -72,44 +83,25 @@ public sealed class SprintService(
         }
     }
 
-    public async Task<Sprint> UpdateStateAsync(string projectKey, int id, string state, CancellationToken cancellationToken)
-    {
-        if (state == SprintStateValues.Format(SprintState.Closed))
-        {
-            return await CloseAsync(projectKey, id, cancellationToken);
-        }
-
-        if (state == SprintStateValues.Format(SprintState.Active))
-        {
-            return await ActivateAsync(projectKey, id, cancellationToken);
-        }
-        var sprint = await GetByIdAsync(projectKey, id, cancellationToken);
-        throw new ConflictException($"Cannot change sprint state from '{sprint.State}' to '{state}'.");
-    }
-
     public async Task<Sprint> ActivateAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
-        var (sprint, error) = await repository.ActivateSprintAsync(projectId, id,
-            (item, token) => activatedPublisher.PublishAsync(
-                new SprintActivatedEvent(Guid.NewGuid(), item.Id, item.ProjectId, DateTimeOffset.UtcNow), token),
-            cancellationToken);
-        switch (error)
-        {
-            case SprintActivationError.ProjectNotFound:
-                throw new NotFoundException("Project", projectKey);
-            case SprintActivationError.SprintNotFound:
-                throw new NotFoundException("Sprint", id);
-            case SprintActivationError.SprintNotNew:
-                throw new ConflictException("Only a New sprint can be activated.");
-            case SprintActivationError.ActiveSprintExists:
-                throw new ConflictException("This project already has an Active sprint.");
-            case SprintActivationError.None when sprint is not null:
-                logger.LogInformation("Activated sprint {SprintId}", id);
-                return ToModel(sprint);
-            default:
-                throw new InvalidOperationException("The sprint activation returned an invalid result.");
-        }
+        var sprint = await repository.GetSprintForUpdateAsync(projectId, id, cancellationToken)
+            ?? throw new NotFoundException("Sprint", id);
+
+        if (sprint.State != SprintState.New)
+            throw new ConflictException("Only a New sprint can be activated.");
+
+        if (await repository.HasActiveSprintAsync(projectId, cancellationToken))
+            throw new ConflictException("This project already has an Active sprint.");
+
+        await activatedPublisher.PublishAsync(
+            new SprintActivatedEvent(Guid.NewGuid(), sprint.Id, sprint.ProjectId, DateTimeOffset.UtcNow), cancellationToken);
+
+        sprint.State = SprintState.Active;
+        sprint = await repository.UpdateSprintAsync(sprint, cancellationToken, updateState: true);
+        logger.LogInformation("Activated sprint {SprintId}", id);
+        return ToModel(sprint);
     }
 
     public async Task<Sprint> CloseAsync(string projectKey, int id, CancellationToken cancellationToken)
@@ -130,46 +122,33 @@ public sealed class SprintService(
 
         await publisher.PublishAsync(new SprintClosedEvent(
             Guid.NewGuid(), id, projectId, DateTimeOffset.UtcNow), cancellationToken);
-        return await SaveStateAsync(sprint, SprintState.Closed, cancellationToken);
-    }
 
-    private async Task<Sprint> SaveStateAsync(SprintEntity sprint, SprintState targetState, CancellationToken cancellationToken)
-    {
-        if (!await repository.UpdateSprintStateAsync(sprint.ProjectId, sprint.Id, sprint.State, targetState, cancellationToken))
-        {
-            if (await repository.GetSprintByIdAsync(sprint.ProjectId, sprint.Id, cancellationToken) is null)
-            {
-                throw new NotFoundException("Sprint", sprint.Id);
-            }
-            throw new ConflictException("Sprint state changed concurrently; retry the request.");
-        }
-
-        sprint.State = targetState;
-        logger.LogInformation("Updated state of sprint {SprintId}", sprint.Id);
+        sprint.State = SprintState.Closed;
+        sprint = await repository.UpdateSprintAsync(sprint, cancellationToken, updateState: true);
+        logger.LogInformation("Closed sprint {SprintId}", id);
         return ToModel(sprint);
     }
 
     public async Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
-        try
+        if (await repository.GetSprintByIdAsync(projectId, id, cancellationToken) is null)
         {
-            if (!await repository.DeleteSprintAsync(projectId, id, cancellationToken))
-            {
-                throw new NotFoundException("Sprint", id);
-            }
+            throw new NotFoundException("Sprint", id);
         }
-        catch (SprintHasStoriesException exception)
+        if (await repository.SprintHasStoriesAsync(projectId, id, cancellationToken))
+            throw new ConflictException("A sprint with stories cannot be deleted.");
+
+        if (!await repository.DeleteSprintAsync(projectId, id, cancellationToken))
         {
-            throw new ConflictException("A sprint with stories cannot be deleted.", exception);
+            throw new NotFoundException("Sprint", id);
         }
 
         logger.LogInformation("Deleted sprint {SprintId}", id);
     }
 
     private async Task<int> GetProjectIdAsync(string projectKey, CancellationToken cancellationToken) =>
-        (await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
-            ?? throw new NotFoundException("Project", projectKey)).Id;
+        (await projectService.GetByKeyAsync(projectKey, cancellationToken)).Id;
 
     private static Sprint ToModel(SprintEntity sprint) =>
         new(sprint.Id, sprint.Name, sprint.StartDate, sprint.EndDate, SprintStateValues.Format(sprint.State), sprint.ProjectId);

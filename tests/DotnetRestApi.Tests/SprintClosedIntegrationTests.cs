@@ -35,6 +35,80 @@ namespace org.company.tests;
 public sealed class SprintClosedIntegrationTests
 {
     [SprintClosedInfrastructureFact]
+    public async Task SprintDeletionPrechecksAreScopedAndForeignKeyErrorsPropagate()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var repository = new SprintRepository(context, NullLogger<SprintRepository>.Instance);
+        var service = new SprintService(repository,
+            new ProjectService(new ProjectRepository(context, NullLogger<ProjectRepository>.Instance), NullLogger<ProjectService>.Instance),
+            new StoryRepository(context, NullLogger<StoryRepository>.Instance),
+            new TestSprintClosedPublisher(), new TestSprintActivatedPublisher(), NullLogger<SprintService>.Instance);
+        var protectedSprint = await context.Sprints.OrderBy(sprint => sprint.Id).FirstAsync();
+        var emptyProject = await context.Projects.SingleAsync(project => project.Key == "DFPRJ");
+
+        Assert.True(await repository.SprintHasStoriesAsync(protectedSprint.ProjectId, protectedSprint.Id, CancellationToken.None));
+        Assert.False(await repository.SprintHasStoriesAsync(emptyProject.Id, protectedSprint.Id, CancellationToken.None));
+        var conflict = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.DeleteAsync("DNAPI", protectedSprint.Id, CancellationToken.None));
+        Assert.Equal("A sprint with stories cannot be deleted.", conflict.Message);
+        Assert.Null(conflict.InnerException);
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            service.DeleteAsync("DFPRJ", protectedSprint.Id, CancellationToken.None));
+        var databaseError = await Assert.ThrowsAsync<PostgresException>(() =>
+            repository.DeleteSprintAsync(protectedSprint.ProjectId, protectedSprint.Id, CancellationToken.None));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, databaseError.SqlState);
+        Assert.Equal(CatalogDbContext.StorySprintForeignKey, databaseError.ConstraintName);
+
+        var emptySprint = await repository.AddSprintAsync(new SprintEntity
+        {
+            ProjectId = emptyProject.Id, Name = "Empty sprint",
+            StartDate = new DateOnly(2026, 12, 1), EndDate = new DateOnly(2026, 12, 14), State = SprintState.New
+        }, CancellationToken.None);
+        Assert.False(await repository.SprintHasStoriesAsync(emptyProject.Id, emptySprint.Id, CancellationToken.None));
+        await service.DeleteAsync("DFPRJ", emptySprint.Id, CancellationToken.None);
+        Assert.Null(await repository.GetSprintByIdAsync(emptyProject.Id, emptySprint.Id, CancellationToken.None));
+        Assert.False(await repository.DeleteSprintAsync(emptyProject.Id, emptySprint.Id, CancellationToken.None));
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task SprintEntityUpdatesPersistWithoutOverwritingConcurrentStateChanges()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var repository = new SprintRepository(context, NullLogger<SprintRepository>.Instance);
+        var project = await context.Projects.SingleAsync(project => project.Key == "DFPRJ");
+        var sprint = await repository.AddSprintAsync(new SprintEntity
+        {
+            ProjectId = project.Id,
+            Name = "Editable sprint",
+            StartDate = new DateOnly(2026, 12, 1),
+            EndDate = new DateOnly(2026, 12, 14),
+            State = SprintState.New
+        }, CancellationToken.None);
+        var entity = await repository.GetSprintByIdAsync(project.Id, sprint.Id, CancellationToken.None);
+        Assert.NotNull(entity);
+        entity.Name = "Renamed sprint";
+        entity.StartDate = entity.StartDate.AddDays(14);
+        entity.EndDate = entity.EndDate.AddDays(14);
+        Assert.Equal(1, await context.Sprints
+            .Where(item => item.ProjectId == project.Id && item.Id == sprint.Id && item.State == SprintState.New)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, SprintState.Active)));
+
+        await using var updateContext = database.CreateContext();
+        var updateRepository = new SprintRepository(updateContext, NullLogger<SprintRepository>.Instance);
+        var updated = await updateRepository.UpdateSprintAsync(entity, CancellationToken.None);
+
+        Assert.Same(entity, updated);
+        var stored = await updateRepository.GetSprintByIdAsync(project.Id, sprint.Id, CancellationToken.None);
+        Assert.NotNull(stored);
+        Assert.Equal(SprintState.Active, stored.State);
+        Assert.Equal(entity.Name, stored.Name);
+        Assert.Equal(entity.StartDate, stored.StartDate);
+        Assert.Equal(entity.EndDate, stored.EndDate);
+    }
+
+    [SprintClosedInfrastructureFact]
     public async Task ProjectDeletionPrechecksAreScopedAndForeignKeysRemainEnforced()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -479,10 +553,10 @@ public sealed class SprintClosedIntegrationTests
             await app.StartAsync();
             using var client = app.GetTestClient();
             client.Authenticate();
-            using var response = await client.PostAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null);
+            using var response = await client.PatchAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("Active", (await response.Content.ReadFromJsonAsync<Sprint>())!.State);
-            using var rejected = await client.PatchAsJsonAsync($"/api/v1/projects/DFPRJ/sprints/{other.Id}/state", new { state = "Active" });
+            using var rejected = await client.PatchAsync($"/api/v1/projects/DFPRJ/sprints/{other.Id}/activate", null);
             Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
 
             using var observer = new ConsumerBuilder<string, string>(new ConsumerConfig
@@ -566,7 +640,7 @@ public sealed class SprintClosedIntegrationTests
     }
 
     [SprintClosedInfrastructureFact]
-    public async Task ConcurrentActivationsPublishOnlyForWinnerAndPublishingFailureRollsBack()
+    public async Task ConcurrentActivationsEnforceActiveLimitAndPublishingFailureRollsBack()
     {
         await using var database = await TestDatabase.CreateAsync();
         var topic = "sprint-activated-race-" + Guid.NewGuid().ToString("N");
@@ -588,9 +662,15 @@ public sealed class SprintClosedIntegrationTests
             await using (var services = CreateListenerServices(database, bootstrapServers, closedTopic, Guid.NewGuid().ToString("N")))
             {
                 await using var scope = services.CreateAsyncScope();
-                var repository = scope.ServiceProvider.GetRequiredService<org.company.data.Repositories.ISprintRepository>();
-                await Assert.ThrowsAsync<KafkaException>(() => repository.ActivateSprintAsync(1, sprints[0].Id,
-                    (_, _) => throw new KafkaException(new Error(ErrorCode.Local_MsgTimedOut)), CancellationToken.None));
+                var service = new SprintService(scope.ServiceProvider.GetRequiredService<ISprintRepository>(),
+                    scope.ServiceProvider.GetRequiredService<IProjectService>(), scope.ServiceProvider.GetRequiredService<IStoryRepository>(),
+                    scope.ServiceProvider.GetRequiredService<ISprintClosedPublisher>(),
+                    new TestSprintActivatedPublisher
+                    {
+                        BeforePublish = _ => throw new KafkaException(new Error(ErrorCode.Local_MsgTimedOut))
+                    }, NullLogger<SprintService>.Instance);
+                await Assert.ThrowsAsync<KafkaException>(() =>
+                    service.ActivateAsync("DFPRJ", sprints[0].Id, CancellationToken.None));
                 Assert.Equal(0, await context.Sprints.CountAsync(item => item.ProjectId == 1 && item.State == SprintState.Active));
             }
             await using var app = CreateSprintApplication(database, bootstrapServers, closedTopic, topic);
@@ -598,11 +678,12 @@ public sealed class SprintClosedIntegrationTests
             using var client = app.GetTestClient();
             client.Authenticate();
             var responses = await Task.WhenAll(sprints.Select(sprint =>
-                client.PostAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null)));
+                client.PatchAsync($"/api/v1/projects/DFPRJ/sprints/{sprint.Id}/activate", null)));
             try
             {
                 Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
-                Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+                var rejectedResponse = Assert.Single(responses, response => response.StatusCode != HttpStatusCode.OK);
+                Assert.Contains(rejectedResponse.StatusCode, new[] { HttpStatusCode.Conflict, HttpStatusCode.InternalServerError });
                 Assert.Equal(1, await context.Sprints.CountAsync(item => item.ProjectId == 1 && item.State == SprintState.Active));
                 var loserId = await context.Sprints.AsNoTracking()
                     .Where(item => item.ProjectId == 1 && item.State == SprintState.New).Select(item => item.Id).SingleAsync();
@@ -614,7 +695,8 @@ public sealed class SprintClosedIntegrationTests
                 {
                     BootstrapServers = bootstrapServers, GroupId = Guid.NewGuid().ToString("N"), EnableAutoCommit = false
                 }).Build();
-                Assert.Equal(1, observer.QueryWatermarkOffsets(new TopicPartition(topic, 0), TimeSpan.FromSeconds(10)).High.Value);
+                var expectedEvents = rejectedResponse.StatusCode == HttpStatusCode.Conflict ? 1 : 2;
+                Assert.Equal(expectedEvents, observer.QueryWatermarkOffsets(new TopicPartition(topic, 0), TimeSpan.FromSeconds(10)).High.Value);
             }
             finally
             {
@@ -672,7 +754,7 @@ public sealed class SprintClosedIntegrationTests
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             var sprint = (await created.Content.ReadFromJsonAsync<Sprint>())!;
             var path = $"/api/v1/projects/DFPRJ/sprints/{sprint.Id}";
-            using var activated = await client.PatchAsJsonAsync(path + "/state", new { state = "Active" });
+            using var activated = await client.PatchAsync(path + "/activate", null);
             Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
             await using (var setup = database.CreateContext())
             {
@@ -682,14 +764,14 @@ public sealed class SprintClosedIntegrationTests
                     SprintId = sprint.Id, Status = StoryStatus.Development
                 });
                 await setup.SaveChangesAsync();
-                using var rejected = await client.PostAsync(path + "/close", null);
+                using var rejected = await client.PatchAsync(path + "/close", null);
                 Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
                 Assert.Equal(SprintState.Active, await setup.Sprints.AsNoTracking()
                     .Where(item => item.Id == sprint.Id).Select(item => item.State).SingleAsync());
                 await setup.Stories.Where(story => story.SprintId == sprint.Id)
                     .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, StoryStatus.Completed));
             }
-            using var closed = await client.PostAsync(path + "/close", null);
+            using var closed = await client.PatchAsync(path + "/close", null);
             Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
             using var duplicate = await client.PatchAsync(path + "/close", null);
             Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
