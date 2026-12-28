@@ -1,9 +1,13 @@
 ---
-name: Check workflows
+name: Actionlint
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
