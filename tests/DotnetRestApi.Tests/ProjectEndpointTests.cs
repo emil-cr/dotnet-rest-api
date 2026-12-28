@@ -104,6 +104,8 @@ public sealed class ProjectEndpointTests
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
         var secondProject = await second.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("BRAVO", secondProject.GetProperty("key").GetString());
+        var store = Assert.IsType<ProjectStore>(app.Services.GetRequiredService<IProjectRepository>());
+        var addCalls = store.AddCalls;
         var duplicateKeyPayload = Payload(otherPath, "Gamma", "Duplicate key");
         duplicateKeyPayload["key"] = "ALPHA";
         using var duplicateKey = await client.PostAsJsonAsync(otherPath, duplicateKeyPayload);
@@ -112,8 +114,14 @@ public sealed class ProjectEndpointTests
         using var duplicate = await client.PostAsJsonAsync(path, Payload(path, "ALPHA", "Duplicate"));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
         Assert.Contains("A project with the same name already exists.", await duplicate.Content.ReadAsStringAsync());
+        Assert.Equal(addCalls, store.AddCalls);
+        var updateCalls = store.UpdateCalls;
         using var duplicateUpdate = await client.PutAsJsonAsync($"{otherPath}/BRAVO", Payload(otherPath, "ALPHA", "Duplicate"));
         Assert.Equal(HttpStatusCode.Conflict, duplicateUpdate.StatusCode);
+        Assert.Equal(updateCalls, store.UpdateCalls);
+        var unchangedProject = await client.GetFromJsonAsync<JsonElement>($"{otherPath}/BRAVO");
+        Assert.Equal("Beta", unchangedProject.GetProperty(otherPath.Contains("/v1/") ? "displayName" : "name").GetString());
+        Assert.Equal("Second project", unchangedProject.GetProperty("description").GetString());
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{path}/1")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{path}/alpha")).StatusCode);
@@ -264,40 +272,47 @@ public sealed class ProjectEndpointTests
     {
         private readonly Dictionary<int, ProjectEntity> projects = [];
         private int nextId = 1;
+        public int AddCalls { get; private set; }
+        public int UpdateCalls { get; private set; }
 
         public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProjectEntity>>(projects.Values.ToArray());
 
-        public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
-            key == "ERROR"
-                ? throw new InvalidOperationException("Simulated repository failure")
-                : Task.FromResult(projects.Values.SingleOrDefault(project => project.Key == key));
-
-        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken)
+        public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken)
         {
-            EnsureUnique(name, null);
-            if (projects.Values.Any(project => project.Key == key))
+            if (key == "ERROR")
+                throw new InvalidOperationException("Simulated repository failure");
+            var project = projects.Values.SingleOrDefault(project => project.Key == key);
+            return Task.FromResult<ProjectEntity?>(project is null ? null : new ProjectEntity
+            {
+                Id = project.Id,
+                Key = project.Key,
+                Name = project.Name,
+                Description = project.Description,
+                CreatedAt = project.CreatedAt
+            });
+        }
+
+        public Task<ProjectEntity> AddProjectAsync(ProjectEntity project, CancellationToken cancellationToken)
+        {
+            AddCalls++;
+            EnsureUnique(project.Name, null);
+            if (projects.Values.Any(existing => existing.Key == project.Key))
             {
                 throw new DuplicateProjectKeyException(new InvalidOperationException("database detail"));
             }
-            var id = nextId++;
-            var project = new ProjectEntity { Id = id, Key = key, Name = name, Description = description, CreatedAt = DateTime.UtcNow };
+            project.Id = nextId++;
+            project.CreatedAt = DateTime.UtcNow;
             projects.Add(project.Id, project);
             return Task.FromResult(project);
         }
 
-        public Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken)
+        public Task<ProjectEntity> UpdateProjectAsync(ProjectEntity project, CancellationToken cancellationToken)
         {
-            var project = projects.Values.SingleOrDefault(item => item.Key == key);
-            if (project is null)
-            {
-                return Task.FromResult<ProjectEntity?>(null);
-            }
-
-            EnsureUnique(name, project.Id);
-            project.Name = name;
-            project.Description = description;
-            return Task.FromResult<ProjectEntity?>(project);
+            UpdateCalls++;
+            EnsureUnique(project.Name, project.Id);
+            projects[project.Id] = project;
+            return Task.FromResult(project);
         }
 
         public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken)
@@ -305,6 +320,18 @@ public sealed class ProjectEndpointTests
             var project = projects.Values.SingleOrDefault(item => item.Key == key);
             return Task.FromResult(project is not null && projects.Remove(project.Id));
         }
+
+        public Task<bool> ProjectNameExistsAsync(string name, int? excludedProjectId, CancellationToken cancellationToken) =>
+            Task.FromResult(projects.Values.Any(project => project.Id != excludedProjectId
+                && string.Equals(project.Name, name, StringComparison.OrdinalIgnoreCase)));
+
+        public Task<bool> ProjectKeyExistsAsync(string key, CancellationToken cancellationToken) =>
+            Task.FromResult(projects.Values.Any(project => project.Key == key));
+
+        public Task<bool> ProjectHasSprintsAsync(int projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+        public Task<bool> ProjectHasStoriesAsync(int projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
 
         private void EnsureUnique(string name, int? id)
         {

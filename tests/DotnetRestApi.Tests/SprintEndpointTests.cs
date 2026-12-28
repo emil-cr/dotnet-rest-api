@@ -657,9 +657,12 @@ public sealed class SprintEndpointTests
     private sealed class ProjectWithSprintsStore : IProjectRepository
     {
         public Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken) =>
-            key == "BRAVO"
-                ? throw new ProjectHasStoriesException(new InvalidOperationException("database detail"))
-                : throw new ProjectHasSprintsException(new InvalidOperationException("database detail"));
+            throw new InvalidOperationException("Deletion must not be attempted for projects with dependencies");
+
+        public Task<bool> ProjectHasSprintsAsync(int projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(projectId == 1);
+        public Task<bool> ProjectHasStoriesAsync(int projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(projectId == 2);
 
         public Task<IReadOnlyList<ProjectEntity>> GetProjectsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
@@ -669,7 +672,9 @@ public sealed class SprintEndpointTests
                 "BRAVO" => new ProjectEntity { Id = 2, Key = key, Name = "Project 2", Description = "" },
                 _ => null
             });
-        public Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity> AddProjectAsync(ProjectEntity project, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ProjectEntity> UpdateProjectAsync(ProjectEntity project, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> ProjectNameExistsAsync(string name, int? excludedProjectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> ProjectKeyExistsAsync(string key, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }
