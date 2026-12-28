@@ -9,5 +9,6 @@ public interface ISprintService
     Task<Sprint> CreateAsync(string projectKey, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken);
     Task<Sprint> UpdateAsync(string projectKey, int id, string name, DateOnly startDate, DateOnly endDate, CancellationToken cancellationToken);
     Task<Sprint> UpdateStateAsync(string projectKey, int id, string state, CancellationToken cancellationToken);
+    Task<Sprint> CloseAsync(string projectKey, int id, CancellationToken cancellationToken);
     Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken);
 }

@@ -156,7 +156,7 @@ also expose:
 | `sprints_api_request_duration_seconds` / `stories_api_request_duration_seconds` | Request-duration histograms, with `_bucket`, `_sum`, and `_count` series | `api_version`, `sprint_operation` / `story_operation` |
 | `sprints_api_changes_total` / `stories_api_changes_total` | Successful create, update, and delete requests | `api_version`, `sprint_operation` / `story_operation` |
 
-Operations are `list`, `list_by_project`, `get`, `create`, `update`, or `delete`. These counters
+Operations are `list`, `list_by_project`, `get`, `create`, `update`, `close`, or `delete`. These counters
 track requests, not the current number of resources. The nested project-sprints
 endpoint uses the sprint operation `list_by_project`. Its successful responses
 include a `project_id` label on request and duration metrics; failed responses
@@ -278,6 +278,9 @@ the URL and cannot be changed. New sprints start in `New`; PUT preserves their
 state. PATCH `/api/v1/projects/{project-key}/sprints/{id}/state` accepts
 `{"state":"Active"}`. Allowed transitions are `New` -> `Active` -> `Closed`;
 all other transitions return HTTP 409. A sprint in another project returns 404.
+POST or PATCH `/api/v1/projects/{project-key}/sprints/{id}/close` closes an
+Active sprint. The sprint must belong to the project and is returned in Closed
+state. Closing a New or already Closed sprint returns HTTP 409.
 Sprint states are represented by an enum internally and remain text in the API
 and database.
 The former global `/api/v1/sprints` routes are no longer available.

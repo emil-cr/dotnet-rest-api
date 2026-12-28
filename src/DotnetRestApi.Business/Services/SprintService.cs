@@ -94,6 +94,9 @@ public sealed class SprintService(
         return ToModel(sprint);
     }
 
+    public Task<Sprint> CloseAsync(string projectKey, int id, CancellationToken cancellationToken) =>
+        UpdateStateAsync(projectKey, id, SprintStateValues.Format(SprintState.Closed), cancellationToken);
+
     public async Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken)
     {
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);

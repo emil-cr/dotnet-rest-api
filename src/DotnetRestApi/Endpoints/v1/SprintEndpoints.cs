@@ -75,6 +75,28 @@ public static class SprintEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        endpoints.MapPost("/{id:int}/close", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, ISprintService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.CloseAsync(projectKey, id, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "close"))
+            .WithName("CloseSprintV1")
+            .WithSummary("Close an active sprint.")
+            .WithDescription("Only an Active sprint can be closed.")
+            .Produces<Sprint>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        endpoints.MapPatch("/{id:int}/close", async (
+            [FromRoute(Name = "project-key")] string projectKey, int id, ISprintService service, CancellationToken cancellationToken) =>
+            TypedResults.Ok(ToResponse(await service.CloseAsync(projectKey, id, cancellationToken))))
+            .WithMetadata(new WorkItemEndpointMetadata(WorkItemResource.Sprint, "v1", "close"))
+            .WithName("CloseSprintByPatchV1")
+            .WithSummary("Close an active sprint.")
+            .WithDescription("Only an Active sprint can be closed.")
+            .Produces<Sprint>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         endpoints.MapDelete("/{id:int}", async (
             [FromRoute(Name = "project-key")] string projectKey, int id, ISprintService service, CancellationToken cancellationToken) =>
         {
