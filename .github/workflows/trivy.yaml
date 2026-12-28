@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   scan:
-    name: Scan container image
+    name: Scan container image with trivy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

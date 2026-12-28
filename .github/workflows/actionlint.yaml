@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   actionlint:
+    name: Scan with actionlint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

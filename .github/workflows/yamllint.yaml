@@ -1,13 +1,23 @@
 ---
 name: Check YAML
 
-on: [push, pull_request, workflow_dispatch]
+on: 
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   yamllint:
+    name: Scan with yamllint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

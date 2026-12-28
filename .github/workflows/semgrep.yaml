@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   scan:
-    name: Scan Python
+    name: Scan with semgrep
     runs-on: ubuntu-latest
     container:
       image: semgrep/semgrep
