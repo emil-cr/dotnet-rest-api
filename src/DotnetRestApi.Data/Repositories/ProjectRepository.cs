@@ -21,25 +21,31 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
     public async Task<ProjectEntity?> GetProjectByKeyAsync(string key, CancellationToken cancellationToken) =>
         await context.Projects.AsNoTracking().SingleOrDefaultAsync(project => project.Key == key, cancellationToken);
 
-    public async Task<ProjectEntity> AddProjectAsync(string name, string description, string key, CancellationToken cancellationToken)
+    public Task<bool> ProjectNameExistsAsync(string name, int? excludedProjectId, CancellationToken cancellationToken) =>
+        context.Projects
+            .FromSql($"""SELECT * FROM "Projects" WHERE "NormalizedName" = lower({name})""")
+            .AnyAsync(project => excludedProjectId == null || project.Id != excludedProjectId, cancellationToken);
+
+    public Task<bool> ProjectKeyExistsAsync(string key, CancellationToken cancellationToken) =>
+        context.Projects.AnyAsync(project => project.Key == key, cancellationToken);
+
+    public Task<bool> ProjectHasSprintsAsync(int projectId, CancellationToken cancellationToken) =>
+        context.Sprints.AnyAsync(sprint => sprint.ProjectId == projectId, cancellationToken);
+
+    public Task<bool> ProjectHasStoriesAsync(int projectId, CancellationToken cancellationToken) =>
+        context.Stories.AnyAsync(story => story.ProjectId == projectId, cancellationToken);
+
+    public async Task<ProjectEntity> AddProjectAsync(ProjectEntity project, CancellationToken cancellationToken)
     {
-        var project = new ProjectEntity { Name = name, Description = description, Key = key };
         context.Projects.Add(project);
         await SaveProjectChangesAsync(cancellationToken);
         logger.LogDebug("Inserted project {ProjectId} into PostgreSQL", project.Id);
         return project;
     }
 
-    public async Task<ProjectEntity?> UpdateProjectAsync(string key, string name, string description, CancellationToken cancellationToken)
+    public async Task<ProjectEntity> UpdateProjectAsync(ProjectEntity project, CancellationToken cancellationToken)
     {
-        var project = await context.Projects.SingleOrDefaultAsync(project => project.Key == key, cancellationToken);
-        if (project is null)
-        {
-            return null;
-        }
-
-        project.Name = name;
-        project.Description = description;
+        context.Projects.Update(project);
         await SaveProjectChangesAsync(cancellationToken);
         logger.LogDebug("Updated project {ProjectId} in PostgreSQL", project.Id);
         return project;
@@ -47,25 +53,10 @@ public sealed class ProjectRepository(CatalogDbContext context, ILogger<ProjectR
 
     public async Task<bool> DeleteProjectAsync(string key, CancellationToken cancellationToken)
     {
-        try
-        {
-            var deleted = await context.Projects.Where(project => project.Key == key)
-                .ExecuteDeleteAsync(cancellationToken);
-            logger.LogDebug("PostgreSQL project delete for {ProjectKey} removed {RowCount} rows", key, deleted);
-            return deleted > 0;
-        }
-        catch (PostgresException exception) when (
-            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
-            && exception.ConstraintName == CatalogDbContext.SprintProjectForeignKey)
-        {
-            throw new ProjectHasSprintsException(exception);
-        }
-        catch (PostgresException exception) when (
-            exception.SqlState == PostgresErrorCodes.ForeignKeyViolation
-            && exception.ConstraintName == CatalogDbContext.StoryProjectForeignKey)
-        {
-            throw new ProjectHasStoriesException(exception);
-        }
+        var deleted = await context.Projects.Where(project => project.Key == key)
+            .ExecuteDeleteAsync(cancellationToken);
+        logger.LogDebug("PostgreSQL project delete for {ProjectKey} removed {RowCount} rows", key, deleted);
+        return deleted > 0;
     }
 
     private async Task SaveProjectChangesAsync(CancellationToken cancellationToken)

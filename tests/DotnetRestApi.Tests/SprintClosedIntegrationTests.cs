@@ -15,21 +15,83 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using org.company.api;
 using org.company.api.Endpoints.v1;
 using org.company.api.Endpoints.v1.Models;
 using org.company.api.Middleware;
 using org.company.business;
+using org.company.business.Exceptions;
 using org.company.business.Messaging;
+using org.company.business.Services;
 using org.company.data;
 using org.company.data.Entities;
+using org.company.data.Repositories;
 using Xunit;
 
 namespace org.company.tests;
 
 public sealed class SprintClosedIntegrationTests
 {
+    [SprintClosedInfrastructureFact]
+    public async Task ProjectDeletionPrechecksAreScopedAndForeignKeysRemainEnforced()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var repository = new ProjectRepository(context, NullLogger<ProjectRepository>.Instance);
+        var service = new ProjectService(repository, NullLogger<ProjectService>.Instance);
+        var emptyProject = await repository.GetProjectByKeyAsync("DFPRJ", CancellationToken.None);
+        Assert.NotNull(emptyProject);
+        Assert.False(await repository.ProjectHasSprintsAsync(emptyProject.Id, CancellationToken.None));
+        Assert.False(await repository.ProjectHasStoriesAsync(emptyProject.Id, CancellationToken.None));
+        await service.DeleteAsync("DFPRJ", CancellationToken.None);
+        Assert.False(await repository.ProjectKeyExistsAsync("DFPRJ", CancellationToken.None));
+
+        var sprintConflict = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.DeleteAsync("DNAPI", CancellationToken.None));
+        Assert.Equal("A project with sprints cannot be deleted.", sprintConflict.Message);
+        Assert.Null(sprintConflict.InnerException);
+        var sprintDatabaseError = await Assert.ThrowsAsync<PostgresException>(() =>
+            repository.DeleteProjectAsync("DNAPI", CancellationToken.None));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, sprintDatabaseError.SqlState);
+        Assert.Equal(CatalogDbContext.SprintProjectForeignKey, sprintDatabaseError.ConstraintName);
+
+        var storyProject = await repository.AddProjectAsync(
+            new ProjectEntity { Key = "STORY", Name = "Story-only project", Description = "Description" }, CancellationToken.None);
+        context.Stories.Add(new StoryEntity { ProjectId = storyProject.Id, Name = "Story", Description = "Description" });
+        await context.SaveChangesAsync();
+        Assert.False(await repository.ProjectHasSprintsAsync(storyProject.Id, CancellationToken.None));
+        Assert.True(await repository.ProjectHasStoriesAsync(storyProject.Id, CancellationToken.None));
+
+        var storyConflict = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.DeleteAsync("STORY", CancellationToken.None));
+        Assert.Equal("A project with stories cannot be deleted.", storyConflict.Message);
+        Assert.Null(storyConflict.InnerException);
+        var storyDatabaseError = await Assert.ThrowsAsync<PostgresException>(() =>
+            repository.DeleteProjectAsync("STORY", CancellationToken.None));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, storyDatabaseError.SqlState);
+        Assert.Equal(CatalogDbContext.StoryProjectForeignKey, storyDatabaseError.ConstraintName);
+        Assert.True(await repository.ProjectKeyExistsAsync("STORY", CancellationToken.None));
+    }
+
+    [SprintClosedInfrastructureFact]
+    public async Task ProjectDuplicateChecksUseDatabaseNormalizationAndExcludeUpdatedProject()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var repository = new ProjectRepository(context, NullLogger<ProjectRepository>.Instance);
+        var project = await repository.AddProjectAsync(
+            new ProjectEntity { Key = "ALPHA", Name = "O'Reilly_%", Description = "Description" }, CancellationToken.None);
+
+        Assert.True(await repository.ProjectNameExistsAsync("O'REILLY_%", null, CancellationToken.None));
+        Assert.False(await repository.ProjectNameExistsAsync("o'reilly_%", project.Id, CancellationToken.None));
+        Assert.True(await repository.ProjectNameExistsAsync("o'reilly_%", project.Id + 1, CancellationToken.None));
+        Assert.False(await repository.ProjectNameExistsAsync("O'ReillyXY", null, CancellationToken.None));
+        Assert.True(await repository.ProjectKeyExistsAsync("ALPHA", CancellationToken.None));
+        Assert.False(await repository.ProjectKeyExistsAsync("BRAVO", CancellationToken.None));
+    }
+
     [SprintClosedInfrastructureFact]
     public async Task SeparateMigrationsCreateAndSeedEachTableAndCanBeReapplied()
     {

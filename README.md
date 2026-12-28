@@ -523,6 +523,19 @@ with each class, interface, or record in its own file.
 Dependencies flow from API to Business to Data. Scoped business services use
 resource-specific repositories to access PostgreSQL and map data into business models; the API
 maps those models into HTTP responses. Cancellation tokens flow to EF Core queries.
+For project creation, the business service constructs a `ProjectEntity` and passes
+it to `AddProjectAsync`; the repository persists and returns that entity.
+For project updates, the business service looks up the project by key, reports
+missing projects, and changes its name and description. `UpdateProjectAsync`
+only persists and returns the supplied `ProjectEntity`.
+The service checks for duplicate names and keys before creating a project, and
+checks names before updating, excluding the project being updated. Name checks
+use PostgreSQL's `lower` normalization, matching the unique index. Database
+constraints and exception-to-conflict mapping remain as safeguards for concurrent requests.
+Before deleting, the service verifies that the project exists and has no sprints
+or stories. Foreign-key constraints still prevent deletion if dependencies are
+added after these checks, but those database errors propagate and return HTTP 500
+rather than being translated into conflicts.
 `tests/DotnetRestApi.Tests` covers the project, sprint, and story endpoints and services.
 
 Run the tests with `dotnet test tests/DotnetRestApi.Tests/DotnetRestApi.Tests.csproj`.

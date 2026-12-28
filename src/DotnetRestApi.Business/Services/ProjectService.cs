@@ -28,7 +28,13 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
     {
         try
         {
-            var project = await repository.AddProjectAsync(name, description, key, cancellationToken);
+            if (await repository.ProjectNameExistsAsync(name, null, cancellationToken))
+                throw new ConflictException("A project with the same name already exists.");
+            if (await repository.ProjectKeyExistsAsync(key, cancellationToken))
+                throw new ConflictException("A project with the same key already exists.");
+
+            var entity = new ProjectEntity { Name = name, Description = description, Key = key };
+            var project = await repository.AddProjectAsync(entity, cancellationToken);
             logger.LogInformation("Created project {ProjectId}", project.Id);
             return ToModel(project);
         }
@@ -46,8 +52,14 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
     {
         try
         {
-            var project = await repository.UpdateProjectAsync(key, name, description, cancellationToken)
+            var project = await repository.GetProjectByKeyAsync(key, cancellationToken)
                 ?? throw new NotFoundException("Project", key);
+            if (await repository.ProjectNameExistsAsync(name, project.Id, cancellationToken))
+                throw new ConflictException("A project with the same name already exists.");
+
+            project.Name = name;
+            project.Description = description;
+            project = await repository.UpdateProjectAsync(project, cancellationToken);
             logger.LogInformation("Updated project {ProjectId}", project.Id);
             return ToModel(project);
         }
@@ -59,20 +71,16 @@ public sealed class ProjectService(IProjectRepository repository, ILogger<Projec
 
     public async Task DeleteAsync(string key, CancellationToken cancellationToken)
     {
-        try
+        var project = await repository.GetProjectByKeyAsync(key, cancellationToken)
+            ?? throw new NotFoundException("Project", key);
+        if (await repository.ProjectHasSprintsAsync(project.Id, cancellationToken))
+            throw new ConflictException("A project with sprints cannot be deleted.");
+        if (await repository.ProjectHasStoriesAsync(project.Id, cancellationToken))
+            throw new ConflictException("A project with stories cannot be deleted.");
+
+        if (!await repository.DeleteProjectAsync(key, cancellationToken))
         {
-            if (!await repository.DeleteProjectAsync(key, cancellationToken))
-            {
-                throw new NotFoundException("Project", key);
-            }
-        }
-        catch (ProjectHasSprintsException exception)
-        {
-            throw new ConflictException("A project with sprints cannot be deleted.", exception);
-        }
-        catch (ProjectHasStoriesException exception)
-        {
-            throw new ConflictException("A project with stories cannot be deleted.", exception);
+            throw new NotFoundException("Project", key);
         }
 
         logger.LogInformation("Deleted project {ProjectKey}", key);
