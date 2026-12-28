@@ -13,8 +13,8 @@ public static class StoryEndpoints
         var endpoints = app.MapGroup("/projects/{project-key}/stories").WithTags("Stories");
         const string getByIdRoute = "GetStoryByIdV1";
 
-        app.MapGet("/projects/{project-key}/sprints/{sprintId:int}/stories", async (
-            [FromRoute(Name = "project-key")] string projectKey, int sprintId, IStoryService service, CancellationToken cancellationToken) =>
+        app.MapGet("/projects/{project-key}/sprints/{sprint-id:int}/stories", async (
+            [FromRoute(Name = "project-key")] string projectKey, [FromRoute(Name = "sprint-id")] int sprintId, IStoryService service, CancellationToken cancellationToken) =>
             TypedResults.Ok((await service.GetBySprintAsync(projectKey, sprintId, cancellationToken)).Select(ToResponse).ToArray()))
             .WithMetadata(new StoryEndpointMetadata("v1", "list_by_sprint"))
             .WithTags("Stories")

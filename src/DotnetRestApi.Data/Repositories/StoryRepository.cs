@@ -36,85 +36,42 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
         return story;
     }
 
-    public async Task<StoryEntity?> UpdateStoryAsync(
-        int projectId, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken)
+    public async Task<StoryEntity> UpdateStoryAsync(StoryEntity story, CancellationToken cancellationToken,
+        StoryStatus? expectedStatus = null, bool updateSprint = false, int? expectedSprintId = null)
     {
-        var existing = await context.Stories.SingleOrDefaultAsync(item => item.ProjectId == projectId && item.Id == id, cancellationToken);
-        if (existing is null)
+        if (expectedStatus.HasValue && updateSprint)
+            throw new ArgumentException("Status and sprint assignment must be updated separately.", nameof(updateSprint));
+
+        if (expectedStatus.HasValue || updateSprint)
         {
-            return null;
+            var stories = context.Stories.Where(item => item.ProjectId == story.ProjectId && item.Id == story.Id);
+            var updated = expectedStatus is { } status
+                ? await stories.Where(item => item.Status == status)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, story.Status), cancellationToken)
+                : await stories.Where(item => item.SprintId == expectedSprintId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.SprintId, story.SprintId), cancellationToken);
+            if (updated == 0)
+                throw new DbUpdateConcurrencyException("The story changed or was deleted before it could be updated.");
+            return story;
         }
 
-        existing.Name = name;
-        existing.Description = description;
-        existing.StoryPoints = storyPoints;
-        await SaveStoryAsync(existing.ProjectId, cancellationToken);
-        return existing;
+        context.Stories.Update(story);
+        context.Entry(story).Property(item => item.Status).IsModified = false;
+        context.Entry(story).Property(item => item.SprintId).IsModified = false;
+        await SaveStoryAsync(story.ProjectId, cancellationToken);
+        return story;
     }
 
-    public async Task<(StoryEntity? Story, StorySprintAssignmentError Error)> UpdateStorySprintAsync(
-        int projectId, int id, int? sprintId, CancellationToken cancellationToken)
+    public async Task<StoryEntity?> GetStoryForUpdateAsync(int projectId, int id, CancellationToken cancellationToken)
     {
-        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        // Serialize assignment changes with each other and with sprint closure.
         var stories = await context.Stories.FromSqlInterpolated(
             $"SELECT * FROM stories WHERE project_id = {projectId} AND id = {id} FOR UPDATE")
-            .ToListAsync(cancellationToken);
-        var story = stories.SingleOrDefault();
-        if (story is null)
-        {
-            return (null, StorySprintAssignmentError.StoryNotFound);
-        }
-
-        if (story.SprintId == sprintId)
-        {
-            return (story, StorySprintAssignmentError.None);
-        }
-
-        if (story.SprintId is not null && sprintId is not null)
-        {
-            return (null, StorySprintAssignmentError.AlreadyAssigned);
-        }
-
-        var affectedSprintId = story.SprintId ?? sprintId!.Value;
-        var sprints = await context.Sprints.FromSqlInterpolated(
-            $"SELECT * FROM \"Sprints\" WHERE \"ProjectId\" = {projectId} AND \"Id\" = {affectedSprintId} FOR UPDATE")
-            .ToListAsync(cancellationToken);
-        var sprint = sprints.SingleOrDefault();
-        if (sprint is null)
-        {
-            return (null, StorySprintAssignmentError.SprintNotFound);
-        }
-        if (sprint.State == SprintState.Closed)
-        {
-            return (null, StorySprintAssignmentError.SprintClosed);
-        }
-
-        story.SprintId = sprintId;
-        await SaveStoryAsync(projectId, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        return (story, StorySprintAssignmentError.None);
+            .AsNoTracking().ToListAsync(cancellationToken);
+        return stories.SingleOrDefault();
     }
 
     public async Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) =>
         await context.Stories.Where(story => story.ProjectId == projectId && story.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
-
-    public async Task<bool> UpdateStoryStatusAsync(
-        int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken) =>
-        await context.Stories
-            .Where(story => story.ProjectId == projectId && story.Id == id && story.Status == expectedStatus)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, status), cancellationToken) > 0;
-
-    public Task<int> CloseStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
-        SetStoriesStatusBySprintIdAsync(projectId, sprintId, StoryStatus.Closed, cancellationToken);
-
-    public Task<int> ReadyStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
-        SetStoriesStatusBySprintIdAsync(projectId, sprintId, StoryStatus.Ready, cancellationToken);
-
-    private Task<int> SetStoriesStatusBySprintIdAsync(int projectId, int sprintId, StoryStatus status, CancellationToken cancellationToken) =>
-        context.Stories
-            .Where(story => story.ProjectId == projectId && story.SprintId == sprintId && story.Status != status)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(story => story.Status, status), cancellationToken);
 
     private async Task SaveStoryAsync(int projectId, CancellationToken cancellationToken)
     {

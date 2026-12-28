@@ -12,4 +12,8 @@ public interface IStoryService
     Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken);
     Task<Story> UpdateSprintAsync(string projectKey, int id, int? sprintId, CancellationToken cancellationToken);
     Task DeleteAsync(string projectKey, int id, CancellationToken cancellationToken);
+    Task CloseSprintStoriesAsync(string projectKey, int sprintId, CancellationToken cancellationToken);
+    Task MakeReadySprintStoriesAsync(string projectKey, int sprintId, CancellationToken cancellationToken);
+    Task<int> CloseSprintStoriesAsync(int projectId, int sprintId, CancellationToken cancellationToken);
+    Task<int> MakeReadySprintStoriesAsync(int projectId, int sprintId, CancellationToken cancellationToken);
 }

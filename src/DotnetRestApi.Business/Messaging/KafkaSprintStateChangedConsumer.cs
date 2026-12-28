@@ -2,8 +2,8 @@ using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using org.company.business.Services;
 using org.company.data.Entities;
-using org.company.data.Repositories;
 
 namespace org.company.business.Messaging;
 
@@ -19,11 +19,11 @@ public sealed class KafkaSprintStateChangedConsumer(
         message.EventId != Guid.Empty && message.ProjectId > 0 && message.SprintId > 0 && message.Timestamp != default
         && (message.LastState, message.NewState) is (SprintState.New, SprintState.Active) or (SprintState.Active, SprintState.Closed);
 
-    protected override Task<int> ProcessEventAsync(IStoryRepository repository, SprintStateChangedEvent message, CancellationToken cancellationToken) =>
+    protected override Task<int> ProcessEventAsync(IStoryService storyService, SprintStateChangedEvent message, CancellationToken cancellationToken) =>
         message.NewState switch
         {
-            SprintState.Active => repository.ReadyStoriesBySprintIdAsync(message.ProjectId, message.SprintId, cancellationToken),
-            SprintState.Closed => repository.CloseStoriesBySprintIdAsync(message.ProjectId, message.SprintId, cancellationToken),
+            SprintState.Active => storyService.MakeReadySprintStoriesAsync(message.ProjectId, message.SprintId, cancellationToken),
+            SprintState.Closed => storyService.CloseSprintStoriesAsync(message.ProjectId, message.SprintId, cancellationToken),
             _ => throw new InvalidOperationException($"Unsupported sprint state '{message.NewState}'.")
         };
 }

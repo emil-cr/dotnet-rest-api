@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using org.company.business.Exceptions;
 using org.company.business.Models;
@@ -9,8 +10,8 @@ namespace org.company.business.Services;
 
 public sealed class StoryService(
     IStoryRepository repository,
-    IProjectRepository projectRepository,
-    ISprintRepository sprintRepository,
+    IProjectService projectService,
+    ISprintService sprintService,
     ILogger<StoryService> logger) : IStoryService
 {
     public async Task<IReadOnlyList<Story>> GetAllAsync(string projectKey, CancellationToken cancellationToken)
@@ -31,13 +32,8 @@ public sealed class StoryService(
 
     public async Task<IReadOnlyList<Story>> GetBySprintAsync(string projectKey, int sprintId, CancellationToken cancellationToken)
     {
-        var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
-        if (await sprintRepository.GetSprintByIdAsync(projectId, sprintId, cancellationToken) is null)
-        {
-            throw new NotFoundException("Sprint", sprintId);
-        }
-
-        var stories = await repository.GetStoriesBySprintIdAsync(projectId, sprintId, cancellationToken);
+        var sprint = await sprintService.GetByIdAsync(projectKey, sprintId, cancellationToken);
+        var stories = await repository.GetStoriesBySprintIdAsync(sprint.ProjectId, sprintId, cancellationToken);
         logger.LogInformation("Retrieved {StoryCount} stories for sprint {SprintId}", stories.Count, sprintId);
         return stories.Select(ToModel).ToArray();
     }
@@ -68,9 +64,12 @@ public sealed class StoryService(
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
         try
         {
-            var story = await repository.UpdateStoryAsync(
-                projectId, id, name, description, storyPoints, cancellationToken)
+            var story = await repository.GetStoryByIdAsync(projectId, id, cancellationToken)
                 ?? throw new NotFoundException("Story", id);
+            story.Name = name;
+            story.Description = description;
+            story.StoryPoints = storyPoints;
+            story = await repository.UpdateStoryAsync(story, cancellationToken);
             logger.LogInformation("Updated story {StoryId}", id);
             return ToModel(story);
         }
@@ -97,23 +96,41 @@ public sealed class StoryService(
     public async Task<Story> UpdateSprintAsync(string projectKey, int id, int? sprintId, CancellationToken cancellationToken)
     {
         var projectId = await GetProjectIdAsync(projectKey, cancellationToken);
-        var (story, error) = await repository.UpdateStorySprintAsync(projectId, id, sprintId, cancellationToken);
-        switch (error)
+        var story = await repository.GetStoryForUpdateAsync(projectId, id, cancellationToken)
+            ?? throw new NotFoundException("Story", id);
+        if (story.SprintId != sprintId)
         {
-            case StorySprintAssignmentError.StoryNotFound:
-                throw new NotFoundException("Story", id);
-            case StorySprintAssignmentError.SprintNotFound:
-                throw new InvalidStorySprintException();
-            case StorySprintAssignmentError.SprintClosed:
-                throw new ConflictException("Stories cannot be assigned to or unassigned from a closed sprint.");
-            case StorySprintAssignmentError.AlreadyAssigned:
+            if (story.SprintId is not null && sprintId is not null)
                 throw new ConflictException("Unassign the story before assigning it to another sprint.");
-            case StorySprintAssignmentError.None when story is not null:
-                logger.LogInformation("Updated sprint assignment for story {StoryId}", id);
-                return ToModel(story);
-            default:
-                throw new InvalidOperationException("The sprint assignment update returned an invalid result.");
+
+            var affectedSprintId = story.SprintId ?? sprintId
+                ?? throw new InvalidOperationException("A changed assignment must have an existing or target sprint.");
+            Sprint sprint;
+            try
+            {
+                sprint = await sprintService.GetByIdAsync(projectKey, affectedSprintId, cancellationToken);
+            }
+            catch (NotFoundException exception) when (exception.Resource == "Sprint")
+            {
+                throw new InvalidStorySprintException(exception);
+            }
+            if (sprint.State == SprintStateValues.Format(SprintState.Closed))
+                throw new ConflictException("Stories cannot be assigned to or unassigned from a closed sprint.");
+
+            var expectedSprintId = story.SprintId;
+            story.SprintId = sprintId;
+            try
+            {
+                story = await repository.UpdateStoryAsync(story, cancellationToken,
+                    updateSprint: true, expectedSprintId: expectedSprintId);
+            }
+            catch (DbUpdateConcurrencyException exception)
+            {
+                throw new ConflictException("The story's sprint assignment changed concurrently.", exception);
+            }
         }
+        logger.LogInformation("Updated sprint assignment for story {StoryId}", id);
+        return ToModel(story);
     }
 
     public async Task<Story> UpdateStatusAsync(string projectKey, int id, string status, CancellationToken cancellationToken)
@@ -131,28 +148,63 @@ public sealed class StoryService(
             (StoryStatus.Test, StoryStatus.Completed) => true,
             _ => false
         };
+
         if (!allowed)
         {
             throw new ConflictException($"Cannot change story status from '{StoryStatusValues.Format(story.Status)}' to '{status}'.");
         }
 
-        if (!await repository.UpdateStoryStatusAsync(projectId, id, story.Status, targetStatus, cancellationToken))
-        {
-            if (await repository.GetStoryByIdAsync(projectId, id, cancellationToken) is null)
-            {
-                throw new NotFoundException("Story", id);
-            }
-            throw new ConflictException("Story status changed concurrently; retry the request.");
-        }
-
+        var expectedStatus = story.Status;
         story.Status = targetStatus;
+        try
+        {
+            story = await repository.UpdateStoryAsync(story, cancellationToken, expectedStatus: expectedStatus);
+        }
+        catch (DbUpdateConcurrencyException exception)
+        {
+            throw new ConflictException("The story's status changed concurrently.", exception);
+        }
         logger.LogInformation("Updated status of story {StoryId}", id);
         return ToModel(story);
     }
 
+    public async Task CloseSprintStoriesAsync(string projectKey, int sprintId, CancellationToken cancellationToken)
+    {
+        var sprint = await sprintService.GetByIdAsync(projectKey, sprintId, cancellationToken);
+        await CloseSprintStoriesAsync(sprint.ProjectId, sprintId, cancellationToken);
+    }
+
+    public async Task MakeReadySprintStoriesAsync(string projectKey, int sprintId, CancellationToken cancellationToken)
+    {
+        var sprint = await sprintService.GetByIdAsync(projectKey, sprintId, cancellationToken);
+        await MakeReadySprintStoriesAsync(sprint.ProjectId, sprintId, cancellationToken);
+    }
+
+    public Task<int> CloseSprintStoriesAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
+        SetSprintStoriesStatusAsync(projectId, sprintId, StoryStatus.Closed, cancellationToken);
+
+    public Task<int> MakeReadySprintStoriesAsync(int projectId, int sprintId, CancellationToken cancellationToken) =>
+        SetSprintStoriesStatusAsync(projectId, sprintId, StoryStatus.Ready, cancellationToken);
+
+    private async Task<int> SetSprintStoriesStatusAsync(int projectId, int sprintId, StoryStatus status, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(projectId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sprintId);
+        var stories = await repository.GetStoriesBySprintIdAsync(projectId, sprintId, cancellationToken);
+        var updated = 0;
+        foreach (var story in stories.Where(story => story.Status != status))
+        {
+            var expectedStatus = story.Status;
+            story.Status = status;
+            await repository.UpdateStoryAsync(story, cancellationToken, expectedStatus: expectedStatus);
+            updated++;
+        }
+        logger.LogInformation("Set {StoryCount} stories to {StoryStatus} in sprint {SprintId}", updated, status, sprintId);
+        return updated;
+    }
+
     private async Task<int> GetProjectIdAsync(string projectKey, CancellationToken cancellationToken) =>
-        (await projectRepository.GetProjectByKeyAsync(projectKey, cancellationToken)
-            ?? throw new NotFoundException("Project", projectKey)).Id;
+        (await projectService.GetByKeyAsync(projectKey, cancellationToken)).Id;
 
     private static StoryEntity ToEntity(string name, string description, StoryStatus status, int projectId, int? sprintId, int? storyPoints) =>
         new() { Name = name, Description = description, Status = status, ProjectId = projectId, SprintId = sprintId, StoryPoints = storyPoints };

@@ -37,10 +37,8 @@ internal sealed class SprintStoryStore : IStoryRepository
         Task.FromResult<IReadOnlyList<StoryEntity>>(Stories.Where(story => story.ProjectId == projectId && story.SprintId == sprintId)
             .OrderBy(story => story.Id).ToArray());
     public Task<StoryEntity> AddStoryAsync(StoryEntity story, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<StoryEntity?> UpdateStoryAsync(int projectId, int id, string name, string description, int? storyPoints, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<(StoryEntity? Story, StorySprintAssignmentError Error)> UpdateStorySprintAsync(int projectId, int id, int? sprintId, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<bool> UpdateStoryStatusAsync(int projectId, int id, StoryStatus expectedStatus, StoryStatus status, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<StoryEntity> UpdateStoryAsync(StoryEntity story, CancellationToken cancellationToken,
+        StoryStatus? expectedStatus = null, bool updateSprint = false, int? expectedSprintId = null) => throw new NotSupportedException();
+    public Task<StoryEntity?> GetStoryForUpdateAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<int> CloseStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public Task<int> ReadyStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) => throw new NotSupportedException();
 }

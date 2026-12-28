@@ -16,8 +16,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using org.company.api;
 using org.company.business.Messaging;
+using org.company.business.Services;
 using org.company.data.Entities;
-using org.company.data.Repositories;
 using Xunit;
 
 namespace org.company.tests;
@@ -242,12 +242,14 @@ public sealed class MetricsTests
                     throw new NotSupportedException(method.Name);
             }
         });
-        var repository = CreateClient<IStoryRepository>((method, arguments) =>
+        var storyService = CreateClient<IStoryService>((method, arguments) =>
         {
-            if (method.Name is not (nameof(IStoryRepository.CloseStoriesBySprintIdAsync) or nameof(IStoryRepository.ReadyStoriesBySprintIdAsync)))
+            if (method.Name is not (nameof(IStoryService.CloseSprintStoriesAsync) or nameof(IStoryService.MakeReadySprintStoriesAsync)))
                 throw new NotSupportedException(method.Name);
-            Assert.Equal(activated ? nameof(IStoryRepository.ReadyStoriesBySprintIdAsync) : nameof(IStoryRepository.CloseStoriesBySprintIdAsync),
+            Assert.Equal(activated ? nameof(IStoryService.MakeReadySprintStoriesAsync) : nameof(IStoryService.CloseSprintStoriesAsync),
                 method.Name);
+            Assert.Equal(message.ProjectId, arguments![0]);
+            Assert.Equal(message.SprintId, arguments[1]);
             updateStarted.TrySetResult(true);
             if (scenario == "update-error")
                 return Task.FromException<int>(new InvalidOperationException("Database update failed."));
@@ -255,7 +257,7 @@ public sealed class MetricsTests
                 return WaitForCancellationAsync((CancellationToken)arguments![2]!);
             return Task.FromResult(3);
         });
-        await using var services = new ServiceCollection().AddSingleton(repository).BuildServiceProvider();
+        await using var services = new ServiceCollection().AddSingleton(storyService).BuildServiceProvider();
         var options = Options.Create(new KafkaOptions
         {
             SprintStateChangedTopic = topic, SprintStateChangedConsumerGroup = "stories"
