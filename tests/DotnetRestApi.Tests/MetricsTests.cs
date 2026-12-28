@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Confluent.Kafka;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using org.company.api;
 using org.company.business.Messaging;
+using org.company.data.Entities;
 using org.company.data.Repositories;
 using Xunit;
 
@@ -68,12 +70,13 @@ public sealed class MetricsTests
             method.Name == nameof(IProducer<string, string>.ProduceAsync)
                 ? Task.FromResult(new DeliveryResult<string, string>())
                 : throw new NotSupportedException(method.Name));
-        var publisher = new KafkaSprintClosedPublisher(producer, Options.Create(new KafkaOptions()),
-            NullLogger<KafkaSprintClosedPublisher>.Instance, kafkaMetrics);
-        await publisher.PublishAsync(new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), CancellationToken.None);
-        kafkaMetrics.RecordProcessing("sprint-closed", "stories", nameof(SprintClosedEvent), "success", 0.02);
-        kafkaMetrics.RecordConsumerError("sprint-closed", "stories", nameof(SprintClosedEvent), "consume");
-        kafkaMetrics.RecordStoriesUpdated("sprint-closed", "stories", nameof(SprintClosedEvent), 3);
+        var publisher = new KafkaSprintStateChangedPublisher(producer, Options.Create(new KafkaOptions()),
+            NullLogger<KafkaSprintStateChangedPublisher>.Instance, kafkaMetrics);
+        await publisher.PublishAsync(new SprintStateChangedEvent(Guid.NewGuid(), 123, 456,
+            SprintState.Active, SprintState.Closed, DateTimeOffset.UtcNow), CancellationToken.None);
+        kafkaMetrics.RecordProcessing("sprint-state-changed", "stories", nameof(SprintStateChangedEvent), "success", 0.02);
+        kafkaMetrics.RecordConsumerError("sprint-state-changed", "stories", nameof(SprintStateChangedEvent), "consume");
+        kafkaMetrics.RecordStoriesUpdated("sprint-state-changed", "stories", nameof(SprintStateChangedEvent), 3);
 
         using var response = await client.GetAsync("/metrics");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -90,7 +93,7 @@ public sealed class MetricsTests
         Assert.Contains("projects_api_requests_total", metrics);
         var lines = metrics.Split('\n');
         MetricAssertions.HasValue(lines, "kafka_producer_messages_total", "1",
-            "kafka_topic=\"sprint-closed\"", "event_type=\"SprintClosedEvent\"", "outcome=\"success\"");
+            "kafka_topic=\"sprint-state-changed\"", "event_type=\"SprintStateChangedEvent\"", "outcome=\"success\"");
         MetricAssertions.HasValue(lines, "kafka_producer_publish_duration_seconds_count", "1", "outcome=\"success\"");
         MetricAssertions.HasValue(lines, "kafka_consumer_messages_total", "1",
             "consumer_group=\"stories\"", "outcome=\"success\"");
@@ -124,10 +127,21 @@ public sealed class MetricsTests
         using var cancellation = new CancellationTokenSource();
         if (outcome == "cancelled")
             cancellation.Cancel();
-        var producer = CreateClient<IProducer<string, string>>((method, _) =>
+        var message = new SprintStateChangedEvent(Guid.NewGuid(), 123, 456,
+            activated ? SprintState.New : SprintState.Active,
+            activated ? SprintState.Active : SprintState.Closed, DateTimeOffset.UtcNow);
+        var producer = CreateClient<IProducer<string, string>>((method, arguments) =>
         {
             if (method.Name != nameof(IProducer<string, string>.ProduceAsync))
                 throw new NotSupportedException(method.Name);
+            var produced = Assert.IsType<Message<string, string>>(arguments![1]);
+            Assert.Equal("123", produced.Key);
+            Assert.Equal(message, JsonSerializer.Deserialize<SprintStateChangedEvent>(produced.Value, JsonSerializerOptions.Web));
+            using var json = JsonDocument.Parse(produced.Value);
+            Assert.Equal(7, json.RootElement.EnumerateObject().Count());
+            Assert.Equal(activated ? "New" : "Active", json.RootElement.GetProperty("lastState").GetString());
+            Assert.Equal(activated ? "Active" : "Closed", json.RootElement.GetProperty("newState").GetString());
+            Assert.Equal(message.Timestamp, json.RootElement.GetProperty("timestamp").GetDateTimeOffset());
             return outcome switch
             {
                 "success" => Task.FromResult(new DeliveryResult<string, string>()),
@@ -136,12 +150,9 @@ public sealed class MetricsTests
                 _ => throw new InvalidOperationException("Unknown test outcome.")
             };
         });
-        var options = Options.Create(new KafkaOptions { SprintClosedTopic = topic, SprintActivatedTopic = topic });
-        Task Publish() => activated
-            ? new KafkaSprintActivatedPublisher(producer, options, NullLogger<KafkaSprintActivatedPublisher>.Instance, metrics)
-                .PublishAsync(new SprintActivatedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), cancellation.Token)
-            : new KafkaSprintClosedPublisher(producer, options, NullLogger<KafkaSprintClosedPublisher>.Instance, metrics)
-                .PublishAsync(new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow), cancellation.Token);
+        var options = Options.Create(new KafkaOptions { SprintStateChangedTopic = topic });
+        Task Publish() => new KafkaSprintStateChangedPublisher(producer, options, NullLogger<KafkaSprintStateChangedPublisher>.Instance, metrics)
+            .PublishAsync(message, cancellation.Token);
         if (outcome == "success")
             await Publish();
         else if (outcome == "error")
@@ -152,7 +163,7 @@ public sealed class MetricsTests
         var count = Assert.Single(measurements.Values, value => value.Name == "kafka.producer.messages");
         Assert.Equal(1, count.Value);
         Assert.Equal(outcome, count.Tags["outcome"]);
-        Assert.Equal(activated ? nameof(SprintActivatedEvent) : nameof(SprintClosedEvent), count.Tags["event.type"]);
+        Assert.Equal(nameof(SprintStateChangedEvent), count.Tags["event.type"]);
         Assert.Equal(new[] { "event.type", "kafka.topic", "outcome" }, count.Tags.Keys.OrderBy(key => key));
         var duration = Assert.Single(measurements.Values, value => value.Name == "kafka.producer.publish.duration");
         Assert.True(duration.Value >= 0);
@@ -163,6 +174,10 @@ public sealed class MetricsTests
     [InlineData(false, "success")]
     [InlineData(true, "success")]
     [InlineData(false, "invalid")]
+    [InlineData(true, "missing-last-state")]
+    [InlineData(false, "missing-new-state")]
+    [InlineData(false, "invalid-transition")]
+    [InlineData(true, "unknown-state")]
     [InlineData(true, "update-error")]
     [InlineData(false, "commit-error")]
     [InlineData(true, "consume-error")]
@@ -178,9 +193,18 @@ public sealed class MetricsTests
         var updateStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var commits = 0;
         var consumes = 0;
-        object message = activated
-            ? new SprintActivatedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow)
-            : new SprintClosedEvent(Guid.NewGuid(), 123, 456, DateTimeOffset.UtcNow);
+        var message = new SprintStateChangedEvent(Guid.NewGuid(), 123, 456,
+            activated ? SprintState.New : SprintState.Active,
+            activated ? SprintState.Active : SprintState.Closed, DateTimeOffset.UtcNow);
+        var payload = JsonSerializer.SerializeToNode(message, JsonSerializerOptions.Web)!.AsObject();
+        if (scenario == "missing-last-state")
+            payload.Remove("lastState");
+        if (scenario == "missing-new-state")
+            payload.Remove("newState");
+        if (scenario == "invalid-transition")
+            payload["lastState"] = "New";
+        if (scenario == "unknown-state")
+            payload["newState"] = "Unknown";
         var consumer = CreateClient<IConsumer<string, string>>((method, arguments) =>
         {
             switch (method.Name)
@@ -198,7 +222,7 @@ public sealed class MetricsTests
                             Topic = topic, Partition = 0, Offset = 0,
                             Message = new Message<string, string>
                             {
-                                Key = "123", Value = scenario == "invalid" ? "{" : JsonSerializer.Serialize(message, JsonSerializerOptions.Web)
+                                Key = "123", Value = scenario == "invalid" ? "{" : payload.ToJsonString()
                             }
                         };
                     var token = (CancellationToken)arguments![0]!;
@@ -222,6 +246,8 @@ public sealed class MetricsTests
         {
             if (method.Name is not (nameof(IStoryRepository.CloseStoriesBySprintIdAsync) or nameof(IStoryRepository.ReadyStoriesBySprintIdAsync)))
                 throw new NotSupportedException(method.Name);
+            Assert.Equal(activated ? nameof(IStoryRepository.ReadyStoriesBySprintIdAsync) : nameof(IStoryRepository.CloseStoriesBySprintIdAsync),
+                method.Name);
             updateStarted.TrySetResult(true);
             if (scenario == "update-error")
                 return Task.FromException<int>(new InvalidOperationException("Database update failed."));
@@ -232,13 +258,11 @@ public sealed class MetricsTests
         await using var services = new ServiceCollection().AddSingleton(repository).BuildServiceProvider();
         var options = Options.Create(new KafkaOptions
         {
-            SprintClosedTopic = topic, SprintActivatedTopic = topic,
-            SprintClosedConsumerGroup = "stories", SprintActivatedConsumerGroup = "stories"
+            SprintStateChangedTopic = topic, SprintStateChangedConsumerGroup = "stories"
         });
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        using BackgroundService listener = activated
-            ? new KafkaSprintActivatedConsumer(consumer, scopes, options, NullLogger<KafkaSprintActivatedConsumer>.Instance, metrics)
-            : new KafkaSprintClosedConsumer(consumer, scopes, options, NullLogger<KafkaSprintClosedConsumer>.Instance, metrics);
+        using BackgroundService listener = new KafkaSprintStateChangedConsumer(consumer, scopes, options,
+            NullLogger<KafkaSprintStateChangedConsumer>.Instance, metrics);
         await listener.StartAsync(CancellationToken.None);
         if (scenario == "cancelled")
         {
@@ -252,7 +276,7 @@ public sealed class MetricsTests
             if (scenario == "close-error")
                 await Assert.ThrowsAsync<KafkaException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
         }
-        else if (scenario == "invalid")
+        else if (scenario is "invalid" or "missing-last-state" or "missing-new-state" or "invalid-transition" or "unknown-state")
             await Assert.ThrowsAnyAsync<JsonException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
         else if (scenario == "update-error")
             await Assert.ThrowsAsync<InvalidOperationException>(() => listener.ExecuteTask!.WaitAsync(timeout.Token));
@@ -271,7 +295,7 @@ public sealed class MetricsTests
             Assert.Equal(1, count.Value);
             Assert.Equal(outcome, count.Tags["outcome"]);
             Assert.Equal("stories", count.Tags["consumer.group"]);
-            Assert.Equal(activated ? nameof(SprintActivatedEvent) : nameof(SprintClosedEvent), count.Tags["event.type"]);
+            Assert.Equal(nameof(SprintStateChangedEvent), count.Tags["event.type"]);
             Assert.Equal(new[] { "consumer.group", "event.type", "kafka.topic", "outcome" }, count.Tags.Keys.OrderBy(key => key));
             var duration = Assert.Single(measurements.Values, value => value.Name == "kafka.consumer.process.duration");
             Assert.True(duration.Value >= 0);

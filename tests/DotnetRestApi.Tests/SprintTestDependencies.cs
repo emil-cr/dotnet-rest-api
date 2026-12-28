@@ -5,13 +5,13 @@ using org.company.data.Repositories;
 
 namespace org.company.tests;
 
-internal sealed class TestSprintClosedPublisher : ISprintClosedPublisher
+internal sealed class TestSprintStateChangedPublisher : ISprintStateChangedPublisher
 {
-    public List<SprintClosedEvent> Messages { get; } = [];
-    public Func<SprintClosedEvent, Task>? BeforePublish { get; set; }
+    public List<SprintStateChangedEvent> Messages { get; } = [];
+    public Func<SprintStateChangedEvent, Task>? BeforePublish { get; set; }
     public bool Fail { get; set; }
 
-    public async Task PublishAsync(SprintClosedEvent message, CancellationToken cancellationToken)
+    public async Task PublishAsync(SprintStateChangedEvent message, CancellationToken cancellationToken)
     {
         if (BeforePublish is not null)
         {
@@ -43,24 +43,4 @@ internal sealed class SprintStoryStore : IStoryRepository
     public Task<bool> DeleteStoryAsync(int projectId, int id, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task<int> CloseStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) => throw new NotSupportedException();
     public Task<int> ReadyStoriesBySprintIdAsync(int projectId, int sprintId, CancellationToken cancellationToken) => throw new NotSupportedException();
-}
-
-internal sealed class TestSprintActivatedPublisher : ISprintActivatedPublisher
-{
-    public List<SprintActivatedEvent> Messages { get; } = [];
-    public Func<SprintActivatedEvent, Task>? BeforePublish { get; set; }
-    public bool Fail { get; set; }
-
-    public async Task PublishAsync(SprintActivatedEvent message, CancellationToken cancellationToken)
-    {
-        if (BeforePublish is not null)
-        {
-            await BeforePublish(message);
-        }
-        if (Fail)
-        {
-            throw new KafkaException(new Error(ErrorCode.Local_MsgTimedOut));
-        }
-        Messages.Add(message);
-    }
 }

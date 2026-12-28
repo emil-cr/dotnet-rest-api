@@ -70,7 +70,7 @@ public static class SprintEndpoints
             .WithMetadata(new SprintEndpointMetadata("v1", "activate"))
             .WithName("ActivateSprintByPatchV1")
             .WithSummary("Activate a new sprint.")
-            .WithDescription("Only a New sprint can be activated, and the project must have no Active sprint. Publishes SprintActivatedEvent to Kafka before saving the state.")
+            .WithDescription("Only a New sprint can be activated, and the project must have no Active sprint. Publishes SprintStateChangedEvent to Kafka before saving the state.")
             .Produces<Sprint>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -81,7 +81,7 @@ public static class SprintEndpoints
             .WithMetadata(new SprintEndpointMetadata("v1", "close"))
             .WithName("CloseSprintByPatchV1")
             .WithSummary("Close an active sprint.")
-            .WithDescription("Only an Active sprint with all its stories Completed can be closed. Publishes SprintClosedEvent to Kafka before saving the state.")
+            .WithDescription("Only an Active sprint with all its stories Completed can be closed. Publishes SprintStateChangedEvent to Kafka before saving the state.")
             .Produces<Sprint>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

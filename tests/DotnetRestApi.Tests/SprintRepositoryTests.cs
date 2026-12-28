@@ -139,8 +139,7 @@ public sealed class SprintRepositoryTests
         new(new SprintRepository(context, NullLogger<SprintRepository>.Instance),
             new ProjectService(new ProjectStore(), NullLogger<ProjectService>.Instance),
             new StoryRepository(context, NullLogger<StoryRepository>.Instance),
-            new TestSprintClosedPublisher(),
-            new TestSprintActivatedPublisher(),
+            new TestSprintStateChangedPublisher(),
             NullLogger<SprintService>.Instance);
 
     private sealed class ProjectStore : IProjectRepository
