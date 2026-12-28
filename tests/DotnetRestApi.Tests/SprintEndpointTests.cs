@@ -201,6 +201,25 @@ public sealed class SprintEndpointTests
     }
 
     [Fact]
+    public async Task DedicatedCloseEndpointOnlyClosesActiveSprints()
+    {
+        await using var app = CreateApplication();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        client.Authenticate();
+
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects/ALPHA/sprints", Payload("Sprint"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync("/api/v1/projects/ALPHA/sprints/1/state", new { state = "Active" })).StatusCode);
+
+        using var closed = await client.PostAsync("/api/v1/projects/ALPHA/sprints/1/close", null);
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        Assert.Equal("Closed", (await closed.Content.ReadFromJsonAsync<Sprint>())!.State);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsync("/api/v1/projects/ALPHA/sprints/1/close", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/v1/projects/BRAVO/sprints/1/close", null)).StatusCode);
+    }
+
+    [Fact]
     public async Task StateChangeDetectsConcurrentTransition()
     {
         await using var app = CreateApplication();
