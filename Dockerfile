@@ -9,7 +9,7 @@ RUN dotnet restore src/DotnetRestApi/DotnetRestApi.csproj
 COPY src/ src/
 RUN dotnet publish src/DotnetRestApi/DotnetRestApi.csproj --configuration Release --no-restore --output /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
