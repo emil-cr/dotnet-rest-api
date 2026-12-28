@@ -7,11 +7,13 @@ on:
       - "main"
     paths-ignore:
       - "Dockerfile"
+      - ".github/**"
   pull_request:
     branches:
       - "main"
     paths-ignore:
       - "Dockerfile"
+      - ".github/**"
   schedule:
     - cron: '0 21 * * *'
   workflow_dispatch:
