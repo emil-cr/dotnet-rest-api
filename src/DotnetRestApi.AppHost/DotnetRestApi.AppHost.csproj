@@ -2,7 +2,7 @@
   <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <IsAspireHost>true</IsAspireHost>
     <AspireUseCliBundle>true</AspireUseCliBundle>
     <RootNamespace>org.company.apphost</RootNamespace>
@@ -12,9 +12,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.Keycloak" Version="13.6.5-preview.1.26559.7" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../DotnetRestApi/DotnetRestApi.csproj" />

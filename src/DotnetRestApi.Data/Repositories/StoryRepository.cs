@@ -64,7 +64,7 @@ public sealed class StoryRepository(CatalogDbContext context, ILogger<StoryRepos
 
     public async Task<StoryEntity?> GetStoryForUpdateAsync(int projectId, int id, CancellationToken cancellationToken)
     {
-        var stories = await context.Stories.FromSqlInterpolated(
+        var stories = await context.Stories.FromSql(
             $"SELECT * FROM stories WHERE project_id = {projectId} AND id = {id} FOR UPDATE")
             .AsNoTracking().ToListAsync(cancellationToken);
         return stories.SingleOrDefault();

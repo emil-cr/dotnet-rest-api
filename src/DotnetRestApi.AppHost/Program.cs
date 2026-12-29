@@ -21,7 +21,7 @@ public static class Program
             .WithDataVolume("dotnet-rest-api-keycloak-data")
             .WithRealmImport("Keycloak");
 
-        builder.AddProject<Projects.DotnetRestApi>("api")
+        builder.AddDotnetProject("api", "../DotnetRestApi/DotnetRestApi.csproj")
             .WithEnvironment("Authentication__Authority", ReferenceExpression.Create($"{keycloak.GetEndpoint("http")}/realms/catalog"))
             .WithEnvironment("Authentication__Audience", "catalog-api")
             .WaitFor(keycloak)

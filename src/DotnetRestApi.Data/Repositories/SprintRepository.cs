@@ -44,7 +44,7 @@ public sealed class SprintRepository(CatalogDbContext context, ILogger<SprintRep
 
     public async Task<SprintEntity?> GetSprintForUpdateAsync(int projectId, int id, CancellationToken cancellationToken)
     {
-        var sprints = await context.Sprints.FromSqlInterpolated(
+        var sprints = await context.Sprints.FromSql(
             $"SELECT * FROM \"Sprints\" WHERE \"ProjectId\" = {projectId} AND \"Id\" = {id} FOR UPDATE")
             .AsNoTracking().ToListAsync(cancellationToken);
         return sprints.SingleOrDefault();
