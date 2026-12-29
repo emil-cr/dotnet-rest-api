@@ -1,6 +1,6 @@
 # dotnet-rest-api
 
-A .NET 10 REST API with Projects, Sprints and Stories, EF Core PostgreSQL persistence,
+A .NET 11.0.1 REST API with Projects, Sprints and Stories, EF Core PostgreSQL persistence,
 OpenTelemetry metrics, interactive Scalar documentation, and an Aspire AppHost that starts the API and
 database together using Podman.
 The API also supports a non-root container image.
@@ -24,8 +24,9 @@ podman build -t dotnet-rest-api-api .
 podman compose -p dotnet-rest-api up -d --no-build
 ```
 
-The Dockerfile uses .NET 10 SDK and ASP.NET Core runtime images, matching the
-application's `net10.0` target. After changing the Dockerfile, rebuild and recreate
+The Dockerfile uses SDK 11.0.101 and ASP.NET Core runtime 11.0.1 images, matching the
+application's `net11.0` target. `global.json` selects SDK 11.0.101 (or a newer patch
+in the same feature band). After changing the Dockerfile, rebuild and recreate
 the API with `podman compose -p dotnet-rest-api up -d --build api`,
 using the same `POSTGRES_PASSWORD`. Compose starts required dependencies as needed.
 
@@ -107,7 +108,7 @@ once (skip installation if it is already installed):
 dotnet tool install --global dotnet-sonarscanner --version 12.1.0
 ```
 
-With the .NET 10 SDK installed, scan from the repository root. Replace port
+With the .NET 11 SDK (11.0.101) installed, scan from the repository root. Replace port
 9000 in `sonar.host.url` if `SONAR_PORT` was changed:
 
 <!-- sqa_1871d02b052089d134193e56d037001210a1effd -->
@@ -220,7 +221,7 @@ development. The OpenTelemetry Prometheus ASP.NET Core exporter is prerelease.
 
 ### Aspire with Podman
 
-Requires the .NET 10 SDK and Podman. Docker Desktop is not required.
+Requires the .NET 11 SDK (11.0.101) and Podman. Docker Desktop is not required.
 On Windows, initialize a Podman machine once if you do not already have one:
 
 ```powershell
