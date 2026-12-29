@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using org.company.api;
@@ -165,23 +166,34 @@ public sealed class ProjectEndpointTests
     [Fact]
     public async Task ProjectMetricsTrackOutcomesDurationsAndSuccessfulChanges()
     {
-        await using var app = CreateApplication();
+        var metricsCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseMetrics = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = CreateApplication(metricsCompleted, releaseMetrics.Task, expectedMetricResponses: 11);
         await app.StartAsync();
         using var client = app.GetTestClient();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects")).StatusCode);
-        client.Authenticate();
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/NOPEE")).StatusCode);
-        Assert.Equal(HttpStatusCode.InternalServerError, (await client.GetAsync("/api/v1/projects/ERROR")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "", "Details"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v2/projects/ABCDE", Payload("/api/v2/projects", "Updated", "Details"))).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v2/projects/ABCDE")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v2/projects/ABCDE")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v2/projects")).StatusCode);
+        try
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/projects")).StatusCode);
+            client.Authenticate();
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/projects")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/projects/NOPEE")).StatusCode);
+            Assert.Equal(HttpStatusCode.InternalServerError, (await client.GetAsync("/api/v1/projects/ERROR")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "", "Details"))).StatusCode);
+            Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/projects", Payload("/api/v1/projects", "Private name", "Details"))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v2/projects/ABCDE", Payload("/api/v2/projects", "Updated", "Details"))).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/v2/projects/ABCDE")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync("/api/v2/projects/ABCDE")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v2/projects")).StatusCode);
+            Assert.False(metricsCompleted.Task.IsCompleted);
+        }
+        finally
+        {
+            releaseMetrics.TrySetResult();
+        }
 
+        await metricsCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var metrics = await client.GetStringAsync("/metrics");
         var lines = metrics.Split('\n');
         AssertMetric(lines, "projects_api_requests_total", "v1", "list", "1", "http_response_status_code=\"401\"");
@@ -240,7 +252,8 @@ public sealed class ProjectEndpointTests
         return createdAt;
     }
 
-    private static WebApplication CreateApplication()
+    private static WebApplication CreateApplication(
+        TaskCompletionSource? metricsCompleted = null, Task? metricCompletionGate = null, int expectedMetricResponses = 0)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseTestServer();
@@ -258,7 +271,34 @@ public sealed class ProjectEndpointTests
         var app = builder.Build();
         app.UseExceptionHandler();
         app.UseRouting();
+        if (metricsCompleted is not null)
+        {
+            var completed = 0;
+            app.Use(async (context, next) =>
+            {
+                if (context.GetEndpoint()?.Metadata.GetMetadata<ProjectEndpointMetadata>() is not null)
+                {
+                    // OnCompleted callbacks run in reverse registration order.
+                    context.Response.OnCompleted(() =>
+                    {
+                        if (Interlocked.Increment(ref completed) == expectedMetricResponses)
+                            metricsCompleted.TrySetResult();
+                        return Task.CompletedTask;
+                    });
+                }
+                await next(context);
+            });
+        }
         app.UseApiMetrics();
+        if (metricCompletionGate is not null)
+        {
+            app.Use(async (context, next) =>
+            {
+                if (context.GetEndpoint()?.Metadata.GetMetadata<ProjectEndpointMetadata>() is not null)
+                    context.Response.OnCompleted(() => metricCompletionGate);
+                await next(context);
+            });
+        }
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapApiMetrics();
