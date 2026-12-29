@@ -1,4 +1,9 @@
-$SONAR_TOKEN='squ_450b07929be856d8f206a0333789ff9c657996db'
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$SONAR_TOKEN
+)
+
+Write-Host "Token: $SONAR_TOKEN"
 
 dotnet sonarscanner begin  /k:"DotNetRestApi"   /d:sonar.host.url="http://localhost:9000"   /d:sonar.token="$SONAR_TOKEN"
 
